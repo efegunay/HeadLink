@@ -1,0 +1,217 @@
+# HeadLink – GeForce Now için iPhone ile head tracking
+
+> Çalışma adı: HeadLink (değişebilir).
+> Kullanıcıyla Türkçe konuş. Kod, isimlendirme ve yorumlar İngilizce olsun.
+> Basit yapıyı tercih et: az dosya, az bağımlılık.
+> Büyük mimari değişikliklerden önce benimle tartış, seçenekleri artı/eksileriyle sun.
+
+## Mevcut kararlar (2026-11-16)
+- **Çıkış:** sentetik mouse (CGEvent delta). Sanal gamepad kapsam dışı (macOS'te sanal gamepad sürücüsü yok, entitlement gerekiyor).
+  GFN CGEvent'i yok sayarsa yalnızca `MouseOutput.swift` Karabiner VirtualHIDDevice ile değiştirilir.
+- **Eşleme:** konum modu. Hedef = shape(açı − merkez) × kazanç, hedef yuvarlanıp gönderilmiş toplamla farkı yollanır (yuvarlama kayması yok).
+  Hat: One Euro filtresi → ölü bölge → üstel eğri → kazanç. Roll kullanılmıyor.
+- **Mac:** Swift Package. `HeadLinkCore` (kütüphane) + `headlink` CLI. Menü çubuğu uygulaması sonra aynı çekirdekle.
+- **iPhone:** kendi ARKit uygulamamız `iOS/HeadLinkPhone` (SmoothTrack 700 TL olduğu için vazgeçildi, 2026-11-16).
+  Aynı opentrack UDP formatını gönderir (port 4242, 6 LE double). `worldAlignment = .gravity` → yaw telefon yönünden bağımsız;
+  yaw ilk kareye göre göreli ve ±180'e sarılır. Yüz kaybolunca paket gönderilmez (Mac son konumda kalır).
+  Yaw/pitch işareti ters çıkarsa Mac config'inde `invert: true`.
+- **Profiller:** yok; ayarlar tek `Settings` struct'ı / JSON dosyası.
+
+## Yapı
+```
+Package.swift
+Sources/HeadLinkCore/
+  UDPReceiver.swift   // Pose + opentrack UDP listener (Network.framework)
+  OneEuroFilter.swift
+  Mapper.swift        // center, deadzone, curve, gain, integer delta
+  MouseOutput.swift   // relative motion via Karabiner virtual HID pointing device (needs root)
+  Hotkeys.swift       // Carbon global hotkeys (⌃⌥C recenter, ⌃⌥P pause)
+  Settings.swift      // Codable tunables
+  Engine.swift        // wires the pipeline on one serial queue
+Sources/HeadLinkCore/Interpolator.swift // 250 Hz even output between packets
+Sources/HeadLinkCore/AccelaFilter.swift // size-dependent smoothing (replaces sticky band)
+Sources/HeadLinkCore/HIDButtons.swift   // HOTAS/joystick buttons (precision mode)
+Sources/HeadLinkCore/Control.swift      // daemon <-> menu app control channel (localhost UDP JSON)
+Sources/headlink/main.swift   // probe | run [--config] [--dry-run] [--trace] | daemon [--dry-run] | buttons | dump-config
+Sources/headlink/Daemon.swift // LaunchDaemon mode
+Sources/HeadLinkMenu/         // menu bar app (AppModel.swift, HeadLinkMenuApp.swift)
+install.sh, uninstall.sh      // daemon + app + profiles install
+Tests/HeadLinkCoreTests/      // Mapper unit tests (swift test)
+Sources/VirtualHIDBridge/     // C API (vhid_start/move/stop) over Karabiner's C++ client
+iOS/HeadLinkPhone.xcodeproj  // elle yazılmış, senkronize klasör formatı (objectVersion 77)
+iOS/HeadLinkPhone/            // HeadLinkPhoneApp.swift (UI), FaceTracker.swift (ARKit + UDP)
+Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 client + deps (header-only, C++23)
+```
+- Sanal HID: Karabiner-Elements kurulu olmalı (VirtualHIDDevice paketi 8.5.0, driver 1.8.0 — paket sürümü ile driver sürümünü karıştırma). vhidd soketi root-only → `sudo` ile çalıştır.
+  Karabiner güncellenip sürücü sürümü değişirse Vendor başlıklarını aynı sürüme güncelle.
+
+## Kullanım
+- `swift build` → `.build/debug/headlink …`
+- `headlink probe`: 5 sn sonra sağa-sola mouse süpürmesi gönderir. GFN kamerası dönüyorsa CGEvent yolu çalışıyor.
+- `headlink run --dry-run`: mouse hareket ettirmeden gelen deltaları yazar (izin gerekmez).
+- Mouse göndermek için `sudo` gerekir (Erişilebilirlik izni artık gerekmiyor).
+
+## Durum / sıradaki adımlar
+1. [x] `probe` ile GFN'in sentetik deltayı alıp almadığını test et.
+   **Sonuç (2026-11-16): GFN CGEvent'i yok sayıyor** (A: delta-only HID tap, B: delta+cursor, C: session tap — hiçbiri kamerayı döndürmedi).
+   GFN ham HID okuyor → çıkış gerçek/sanal HID cihazı olmalı. Seçenekler: Karabiner VirtualHIDDevice veya USB/BLE HID mikrodenetleyici.
+   **Karabiner testi (2026-11-16): ÇALIŞIYOR.** Karabiner-Elements `mouse_key` kuralı (option + oklar) GFN'de kamerayı döndürdü
+   → Karabiner VirtualHIDDevice pointing device GFN tarafından kabul ediliyor. Mikrodenetleyiciye gerek yok.
+   Not: AULA-F75 klavyede Karabiner Devices › "Modify events" elle açılmalıydı (varsayılan kapalı).
+   **HeadLink sanal HID çıkışı (2026-11-16): ÇALIŞIYOR.** `sudo headlink probe` GFN'de kamerayı döndürdü.
+   750 count'luk süpürmede kamera tam merkeze dönmedi; muhtemel sebep oyunun bakış açısı sınırı (fazla delta kayboluyor).
+   Doğrulama: `probe 200` gibi küçük değerle dene. Çalışırken çözüm: merkezleme kısayolu + makul kazanç.
+   **Ölçüm (Nuclear Option):** yaw sınırı ≈ 650 count/yön. `Settings.Axis.limit` eklendi (hedef ±limit'e kırpılır).
+   Ayar dosyası: `configs/nuclear-option.json` (yaw gain 22 → ~30° kafa dönüşünde sınıra ulaşır). Pitch sınırı henüz ölçülmedi.
+2. [~] iPhone uygulamasıyla `run`: **uçtan uca ÇALIŞIYOR (2026-11-16, Nuclear Option).**
+   HeadLinkPhone → UDP → `sudo headlink run --config configs/nuclear-option.json` → Karabiner sanal HID → GFN kamera.
+   Yaw yönü doğru (sola = eksi). Dry-run'da gözlenen: durağan ±1-3 count titreme, nadir tek karelik ~100 count sıçrama (ARKit glitch?).
+   Oyunda: yönler doğru, hız iyi; **titreme fazlaydı** (oyun içi smoothing gerekiyordu → gecikme).
+   Çözüm (2026-11-16): `Axis.hysteresis` (count; bu kadar küçük hedef değişimleri gönderilmez) + daha düşük `filterMinCutoff`.
+   Sentetik test (0.15° gürültü, `--trace`, port 4243): dururken hareketli kare 75/120 → 0/120; hızlı dönüş gecikmesi değişmedi,
+   yavaş pan'da +~20 ms. Nuclear config: minCutoff 0.3, hysteresis 2. Oyunda doğrulanacak (oyun içi smoothing kapalı).
+   Oyunda hâlâ titreme (dururken + hareket ederken). Gerçek iPhone trace'i (25 s) analizi:
+   dururken gürültü küçük (0.1-0.3°); Wi-Fi düzenli (14-19 ms); asıl sorunlar: (a) 57 Hz paket vs 60/120 fps oyun
+   → judder (hareket karelerinin ~%27'si sıfır), (b) yüz ~45-55°'de kayboluyor → 0.5-1 s boşluk → dönüşte tek karede ~200 count sıçrama.
+   Çözüm: `Interpolator` (250 Hz timer, her paket hedefine bir paket aralığında sabit hızla gider; +~17 ms gecikme),
+   boşluk >0.1 s → filtre reset + 0.25 s `gapGlide`. Gerçek trace replay: sıfır kare 128→1, düzensizlik 1.00→0.17, boşluk sıçraması 218→19.
+   Ayrıca `Settings` decode düzeltildi: JSON'da eksik alanlar artık varsayılanı alır (önce optional'lar nil oluyordu).
+   Test araçları scratchpad'de değil; tekrar gerekirse: `run --dry-run --trace` + UDP replay (port 4243).
+   Oyunda hâlâ sarsıntı. Teşhis (oyun içi `--trace > trace.txt`, Ctrl+Alt+P testi): duraklatılınca titreme yok → kaynak bizim çıktı.
+   Dururken baş mikro-salınımı (nefes/duruş, ~0.3-0.6°, özellikle pitch; ARKit pitch daha gürültülü) × kazanç → pitch 0-42 count salınım.
+   Çözüm: `AxisOutput` yapışkan bant (`hysteresis` artık bu): baş durunca (0.25 s boyunca hedef bandın yarısı içinde) kilitlenir,
+   bant aşılınca kilit açılır ve her count takip edilir. Nuclear: pitch gain 40→22, band yaw 8 / pitch 12.
+   trace.txt replay: dururken hareketli kare 310→73/720, pitch 217→28 count; hareket sapması ~2-3 count.
+   Oyunda "daha iyi ama daha smooth olabilir". Eklenenler: `releaseDecay` (kilit açılınca yakalama farkını paket başına
+   bu oranla küçült → başlangıç dürtmesi yok) ve `outputSpan` (her hedefe en az bu sürede git; ana "smoothness" düğmesi).
+   trace.txt replay (jerk/travel, ek gecikme): mevcut 0.388/0 ms; span 33 ms 0.303/+17 ms; **span 50 ms 0.272/+33 ms (Nuclear)**.
+   Düşük filterBeta (0.01-0.03) jerk'i belirgin azaltmadı, gecikmeyi artırdı → 0.05'te kaldı.
+   Oyunda daha iyi. Kullanıcı HOTAS (Thrustmaster T.Flight Hotas One) ile oynuyor, **bakarak kilitleniyor** → küçük hedefleri tutmak zordu.
+   **Hassas mod (2026-11-16):** HOTAS düğmesi basılıyken baş hareketi `precisionFactor` (0.25) ile ölçeklenir, basıldığı andaki
+   konum çapa olur (zıplama yok); yapışkan bant da aynı oranda küçülür. Bırakınca `gapGlide` ile tam eşlemeye kayar.
+   `HIDButtons.swift` (IOHIDManager, joystick/gamepad, paylaşımlı — düğme oyunda atanmamış olmalı), `headlink buttons` ile numara bulunur.
+   Config: `"precisionButton": {"device": "T.Flight", "button": N}`. Unit testler: `swift test` (Tests/HeadLinkCoreTests).
+   Testlerin bulduğu hata düzeltildi: soft release sırasında kilitlenince 1 count eksik kalıyordu (kilitte offset sıfırlanıyor).
+   Nuclear config: pitch normalde gain 22 / band 12 (kullanıcı normal seviyeyi istedi); hassas modda pitch `Axis.precisionFactor` 0.35
+   (yaw global 0.25) — kullanıcı hassas modda pitch'i az buldu. precisionButton 6, recenterButton 3 (`recenterButton` = basınca merkezle).
+   Kalan: oyunda doğrulama, pitch sınırı ölçümü, `targetBundleID`.
+   Kısayollar Aula F75'te: Ctrl+Alt+C merkezle, Ctrl+Alt+P duraklat.
+3. [~] **Menü çubuğu uygulaması (2026-11-16, seçenek A: LaunchDaemon + ince menü uygulaması).**
+   - `headlink daemon`: root LaunchDaemon (`com.headlink.daemon`, binary `/Library/Application Support/HeadLink/headlink`,
+     log `/Library/Logs/HeadLink.log`, son profil `.../current.json`). Karabiner hazır değilse 5 sn'de bir yeniden dener.
+   - Kontrol kanalı `Control.swift`: 127.0.0.1:4244 UDP JSON (status/recenter/pause/precise/active/load). Profil JSON'u
+     *metin olarak* gönderilir (root daemon TCC yüzünden ~/Documents okuyamaz).
+   - `HeadLinkMenu` (SwiftUI MenuBarExtra, SPM executable → install.sh `.app` paketler, ad-hoc imza): kısayollar, HOTAS
+     düğmeleri, `targetBundleID` ön plan kontrolü (`active`), profiller `~/Library/Application Support/HeadLink/profiles`.
+   - `install.sh` / `uninstall.sh`. `allowedSender` ayarı: başka IP'den gelen poz paketleri reddedilir (Nuclear: 192.168.1.115).
+   - Daemon `--dry-run` ile root'suz test edildi (python ile kontrol komutları): hepsi çalışıyor.
+   - **Kuruldu ve hata bulundu (2026-11-16):** birkaç dakika sonra daemon kontrol komutlarına cevap vermez oldu → HOTAS
+     hassas mod "kayboldu". `sudo sample` + unified log: `nw_listener_inbox_accept_udp socket() failed [24: Too many open files]`.
+     Sebep: ControlServer her istek akışını (her biri bir fd) açık bırakıyordu, app 2 Hz yokluyor, launchd varsayılan 256 fd.
+     Düzeltme: cevaptan sonra akışı kapat; UDPReceiver yeni gönderici gelince eski akışları kapatır; plist NumberOfFiles 1024.
+     Doğrulama: `ulimit -n 64` ile 3000 istek, 0 hata. Ders: daemon testlerini düşük fd limitiyle yap.
+     Test için `HEADLINK_CONTROL_PORT` ortam değişkeni (kurulu daemon ile çakışmasın diye).
+   - `pauseButton` eklendi (basınca duraklat/devam). Nuclear: düğme 4.
+   - Kullanıcı ölü bölgeyi fazla buldu → Nuclear: band yaw 8→5, pitch 12→8; deadzone 0.5→0.3 (titreme biraz artabilir).
+   - "Mikro hareketlerin kaybolması kilitlenmeyi zorlaştırıyor": istemsiz salınım ile bilinçli mikro düzeltme aynı
+     genlik/frekansta → bant ikisini ayıramaz. Karar: **hassas modda bant yok** (p zaten salınımı küçültüyor),
+     normal modda bant var. Akış: kafayla yaklaş → düğme 6 basılı → mikro düzeltme ile kilitlen.
+   - **Accela benzeri filtre (2026-11-16), iki modda da:** `AccelaFilter.swift` — çıktı girdiyi, aradaki farka bağlı
+     zaman sabitiyle kovalar (küçük fark → `smoothingTime`, eşik `Axis.smoothing` ve üstü → ~anında). Hiçbir şey atılmaz,
+     sadece yavaşlatılır; yapışkan bant kapatıldı (`hysteresis` 0). One Euro önce (yüksek frekans), Accela sonra.
+     Hassas modda eşik × `precisionSmoothingScale` (0.5). Takip boşluğunda reset.
+     trace.txt replay (+0.15° yapay mikro adım): seçilen E (yaw 0.6°, pitch 0.8°, süre 2 s): dururken 50/300 kare
+     (bant: 53), mikro adımı 0.6-0.9 s'de yumuşakça takip (bant: ancak salınım bandı aşınca sıçrayarak), hızlı dönüş
+     gecikmesi yok. Daha sakin G/H ayarları mikro adımı 1.4-2.2 s'de takip ediyordu → kilitlenme için yavaş.
+     Birim testleri: Tests/HeadLinkCoreTests/AccelaFilterTests.swift.
+   - Kullanıcı: "kesinlikle çok daha iyi, daha smooth olabilir". **Yay çıkışı + çekim zamanı (2026-11-16):**
+     `Interpolator.springTime` (`outputSpring`): doğrusal segmentlerden sonra kritik sönümlü yay → hız süreklilik kazanır.
+     iPhone 7. double olarak `ARFrame.timestamp` gönderir (56 byte; 48 byte'lık opentrack hâlâ kabul); Mac saat farkını
+     min(varış − çekim) ile tahmin eder, filtreler ve segment süresi çekim zamanını kullanır.
+     trace.txt replay (120 Hz kare başına sarsıntı / gecikme, direct'e göre): mevcut span 50 ms 0.413 / ~50 ms;
+     **span 17 + yay 40 ms 0.287 / ~50 ms (Nuclear)**; span 17 + yay 30 ms 0.292 / ~42 ms (varsayılan).
+     Çekim zamanının faydası sentetik zamanlarla ölçülemedi (gerçek kare atlamaları bilinmiyor) — yeni uygulamayla kayıt alınırsa ölçülecek.
+     Testler: InterpolatorTests (sapma yok, yay sarsıntıyı azaltır). **iPhone uygulaması yeniden yüklenmeli.**
+   - Yay sonrası "daha iyi ama paketler arası süre farkı hissediliyor". Sabit hızlı `probe 300 100` (250 Hz, duvar saatine göre)
+     oyunda **daha akıcı** → adımlar bizim zincirde (GFN değil). Hipotez: segmentler varışta başlıyor, Wi-Fi varış jitter'ı hız
+     dalgalanması yapıyor → çözüm adayı **jitter buffer** (çekim zamanına göre sabit gecikmeli oynatma).
+   - Teşhis için kayıt: menü "Record 10 s Trace" → `ControlCommand.record` → daemon `/Library/Logs/HeadLink-trace.txt`
+     (trace satırlarında artık `cap` = çekim zamanı). Test ortamında `HEADLINK_TRACE_FILE` ile yol değiştirilebilir.
+   - **Gerçek kayıt (rec1, 2026-11-16/17):** çekim aralığı kusursuz (598/598 = 16.7 ms, kare atlama yok); varış çok düzensiz
+     (aralık 0.1-105 ms, min üstü gecikme p50 11 / p95 72 / max 104 ms) → iPhone Wi-Fi paketleri yığın halinde gönderiyor.
+     Ayrıca varışa göre boşluk tespiti yanlış alarm veriyordu (daemon log'da 368 "tracking gap" → filtre reset + glide).
+   - Düzeltmeler: boşluk tespiti çekim zamanına göre; **jitter buffer** (`playoutDelay`: hedef, çekim zamanı + gecikme
+     anında Interpolator'a bırakılır); iPhone `serviceClass = .interactiveVoice` (WMM voice).
+     rec1 replay, yüksek frekans hız dalgalanması ("ripple", hareketli ortalamadan sapma; jerk metriği doğal hızlanmayı da
+     saydığı için yanıltıcıydı): ideal zamanlama 0.20; tampon yok 0.30; 40 ms 0.25; **60 ms 0.21 (Nuclear)**; 80 ms 0.20.
+     Bedel ≈ +45 ms gecikme (60 − medyan jitter 11 − ...). Wi-Fi QoS yığılmayı azaltırsa tampon küçültülecek (yeni kayıtla ölç).
+   - **rec2 (QoS + 60 ms tampon ile canlı):** varış gecikmesi p95 72 → **20 ms** (QoS işe yaradı), yığın (<5 ms) çok azaldı,
+     ama p99 83 ms ara sıra 100 ms'lik patlamalar sürüyor. Canlı çıktı ripple 0.166 (≈ ideal). rec2 replay ripple:
+     ideal 0.16, tampon yok 0.24, 30 ms 0.19, 40 ms 0.18, 60 ms 0.165. Nuclear 60 ms'de kaldı; gecikme hissedilirse 40 ms.
+   - Kullanıcı önerisi: boşlukları sahte girdiyle doldur → **geç paket tahmini** (`predictTime`): segment bitip yeni hedef
+     gecikirse son kafa hızıyla, e^(-t/τ) ile yavaşlayarak devam (en fazla v·τ, 50 ms sonra dur); gerçek paket gelince
+     segment düzeltir. Testin bulduğu hata: hız segmentten alınınca düzeltme segmenti "geri hız" sayılıp ters sekme
+     yapıyordu → hız ardışık hedeflerden (`targetVelocity`). rec2 replay (ripple / gecikme): 60 ms 0.165 / +56 ms;
+     **30 ms + tahmin 30 ms 0.168 / +26 ms (Nuclear)**; 20 ms + tahmin 0.18 / +16 ms. rec1 (kötü Wi-Fi) 60 ms daha iyi
+     (0.21 vs 0.25) → Wi-Fi kötüleşirse playoutDelay 0.06'ya dön. Sekme ölçümü replay'in kendi tutarsızlığı
+     (aynı ayar iki koşuda bazen 400 count fark) yüzünden kaba; tutarlı koşularda fark ≤ ~14 count.
+   - **MSFS profili (2026-11-17):** `configs/msfs.json` = Nuclear kopyası, yaw `limit` yok. (Wardogs profili oluşturulup
+     kullanıcı vazgeçince silindi.) MSFS serbest bakış sadece sağ tuş basılıyken çalışıyor (kullanıcı doğruladı).
+     → `holdMouseButton` (1/2/3): sanal mouse raporlarında tuş basılı; sadece duraklatılmamış + hedef uygulama önde +
+     son 0.5 s'de poz geldi iken (yoksa macOS'ta sistem genelinde sağ tuş takılı kalırdı). Başlarken/stop'ta bırakılır.
+     Köprü: `vhid_set_buttons`. MSFS profili: holdMouseButton 2, targetBundleID `com.nvidia.gfnpc.mall` (GFN ana uygulaması;
+     yanlışsa menüde "Waiting for game" görünür — alternatif `com.nvidia.nvcontainer`). Dry-run ile geçişler test edildi.
+     **MSFS'te çalıştığı doğrulandı (2026-11-17)** — `com.nvidia.gfnpc.mall` doğru kimlik.
+   - MSFS'te 360° serbest bakış var (sınır yok) ama **mouse ivmelenmesi** var: `probe --hold 2` ile 300 c/s merkeze döner,
+     1200+ c/s kayar (orta tuş toggle modunda da aynı; ayarlarda kapatma bulunamadı). Pozisyon eşlemesinde doğrusal
+     olmama = kayma. Çözüm: `maxSpeed` / `SpeedLimiter` (vektör hız sınırı, aşan kısım sonraki tiklere borç, kaybolmaz).
+     MSFS: maxSpeed 550. Gecikme fazla gelirse: MSFS mouse hassasiyetini artır + kazancı aynı oranda düşür.
+     `probe` artık `--hold N` alıyor (sanal tuş basılı süpürme). Testler: SpeedLimiterTests (16 test toplam).
+5. [~] **Literatür taraması (2026-11-17, IEEE Xplore):** `research/` (CSV'ler + `screening.md`). 644 tekil → 20 ilgili →
+   12 tam metin önerisi. Ana çıkarımlar: konum modu hızlı / hız modu isabetli (hibrit fikri); düşük hassasiyet taşmayı
+   azaltır (hassas mod destekleniyor); Kalman HCI'da her zaman kazandırmıyor (Camera Mouse 2002) → Kalman denemesi
+   ölçümle karar verilmeli; gecikme telafisi titreşimi büyütür (0.7 Hz üstü); kafa dönüşü büyütme uçuş sim'de kabul
+   görmüş; nesnel değerlendirme için Fitts / ISO 9241-411 testi önerilir. One Euro (ACM) ve ARKit doğruluğu IEEE dışında.
+   **Tam metin (9 makale) → `research/findings.md`.** Öncelikli çıkarımlar: (A) hassas mod hız moduna dönmeli (Gompertz;
+   konum modunda istemsiz hareket yüzünden küçük hedefte durmak imkânsız — MeMeA 2015); (B) ISO 9241-9 hedef testi aracı;
+   (D) hıza bağlı kısa tahminle gecikme azaltma (Oculus 2014; yavaşta kısalt); (E) Kalman'a geçiş öncelikli DEĞİL
+   (1€ daha az gecikmeli; Camera Mouse'ta Kalman faydasız) — önceki önerim geri çekildi.
+   - **Hassas mod = hız modu (2026-11-17):** `precisionMode` "velocity" (yeni varsayılan) / "scale" (eski). Düğme basılıyken
+     kafanın basış anındaki pozdan sapması kamera **hızını** belirler: Gompertz v = max·exp(−30·exp(−10·|θ|/range))
+     (MeMeA 2015 parametreleri). Bırakınca tam eşlemeye glide. `precisionMaxSpeed` 200 c/s, `precisionRange` 10° —
+     trace.txt "sabit" bölümünde pitch salınımı 2.4°'ye kadar; range 10'da 12 s'de 7 count kayma (8'de 27, 12'de 2).
+     Testler: 18 (velocity: zıplama yok, ±0.5° titreme ≤1 count, hız doğru, bırakınca kafaya döner).
+   - **Telefon göz hizasına taşındı (2026-11-17, monitör altında ortada, ~kol boyu, yatay).** rec3: sabitken pitch std
+     0.41° → 0.28°, filtrelenmiş pitch aralığı 1.18° → 0.63° (yaw aynı). Hız modu simülasyonu: range 6'da sabitken
+     kayma ~0 (0.03 c/s), 3° sapmada 163 c/s. Profiller: precisionRange 10 → 6, pitch smoothing 0.8 → 0.6.
+     Menü: kayıt öncesi 5 s geri sayım (Tink sesleri, başlangıçta Hero, sonda Glass; menü çubuğunda rakam).
+   - **Hız modu reddedildi (2026-11-17):** kullanıcı "kayıyor gibi, rahat değil" dedi — rate control'ün doğası (kafa ↔ kamera
+     konum bağı yok; literatürde de daha az sezgisel, daha çok zihinsel yük). Profiller ve varsayılan `precisionMode`
+     "scale"e döndü (kod duruyor). Hassas mod düğmeyi basılı tutmak sorun değil.
+4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
+
+## Amaç
+Mac'te GeForce Now (GFN) üzerinden oyun oynuyorum (uçuş/yarış simülasyonları ve benzeri, belirli bir oyuna bağlı değil).
+GFN, TrackIR/FreeTrack gibi head tracking verisini buluta iletmiyor; yalnızca klavye, mouse,
+gamepad (ve bazı HOTAS) iletiyor. Amaç, kafa hareketiyle oyun kamerasını kontrol edebilmek.
+
+## Kısıtlar
+- Mac standda kapalı duruyor, **Mac kamerası kullanılamaz**. Kamera olarak iPhone (Face ID / TrueDepth) kullanılacak.
+- iPhone ve Mac aynı Wi-Fi ağında.
+- macOS, Apple Silicon. Swift / SwiftUI biliyorum.
+- Oyun buluttaki makinede çalışıyor; oraya yazılım kuramıyorum. Her şey yerelde (Mac + iPhone) olmalı.
+
+## Şimdiye kadarki fikir (başlangıç noktası, karar değil)
+- iPhone ARKit ile yüzü takip eder, açıları Wi-Fi üzerinden Mac'e gönderir.
+  Hazır seçenek: SmoothTrack uygulaması (opentrack UDP formatı, port 4242, 6 double: x, y, z, yaw, pitch, roll).
+- Mac bu açıları GFN'in ilettiği bir girdiye çevirir. En olası aday: **sentetik mouse hareketi** (CGEvent delta).
+  Alternatif: sanal gamepad (sağ analog). Ama bu konum değil hız kontrolü olduğu için daha az doğal.
+- Mouse yaklaşımında beklenen sorunlar: kayma (drift), merkezleme ihtiyacı, oyundaki mouse ivmelenmesi.
+
+## Tartışılacak açık sorular
+1. GFN sentetik CGEvent mouse'u iletiyor mu, yoksa ham HID mi okuyor? (Sanal HID gerekirse: Karabiner DriverKit VirtualHIDDevice.)
+2. Mouse mu, sanal gamepad mi, ikisi de seçenek olarak mı?
+3. Kafa açısı → kamera eşlemesi: yumuşatma, ölü bölge, eğri, merkezleme/duraklatma nasıl olmalı?
+4. Mac tarafı: önce CLI mı, doğrudan menü çubuğu uygulaması mı?
+5. iPhone tarafı: SmoothTrack ile mi devam, kendi ARKit uygulamamı mı yazayım?
+6. Farklı oyunlar için profil (oyun başına ayar) gerekli mi?

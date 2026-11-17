@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+.DS_Store
+# diagnostic dumps
+trace*.txt
+daemon-sample*.txt
+# downloaded papers (copyrighted, large); screening CSVs and notes are tracked
+research/*.pdf
