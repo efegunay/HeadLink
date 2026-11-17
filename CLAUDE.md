@@ -207,6 +207,64 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
      normal mod) leadTime 0.04 vs taban (standart TP 1.54 / taşma %12; ince TP 1.21 / taşma %33). Testler: 24.
      **Sonuç: fayda yok** (standart TP 1.56 / taşma %17; ince TP 1.20 / taşma %30 / 4 zaman aşımı) → leadTime 0 (kod duruyor).
      Ders: nişan görevinde sınırlayıcı faktör gecikme değil kafa kontrolü + kazanç (hassas modun büyük etkisi bunu destekliyor).
+   - **Eğri deneyi (2026-11-17):** exponent 1.3 → 1.6 (yaw+pitch, Nuclear): 2° civarı hassasiyet 12 → 6 count/°, 5°'de
+     16 → 12, 30°'de toplam aynı (650), kenarda 28 → 35 count/°. Uçuş sim. çalışmasının "merkezde düşük, kenarda yüksek
+     kazanç" önerisi. A/B: pointing test normal mod (taban: standart TP 1.54 / taşma %12; ince TP 1.21 / taşma %33).
+     **BEKLİYOR (kullanıcı yoruldu, sonra yapacak):** Reload Profile → Pointing Test Space + F normal modda, exponent 1.6
+     sonuçlarını tabanla karşılaştır. Kötüyse 1.4–1.5 dene veya 1.3'e dön.
+   - **Göz takibi deneyi (2026-11-17):** iPhone paket sonuna ARKit `lookAtPoint`'ten göz yaw/pitch ekler (72 byte; doubles
+     8–9, kafaya göre derece). Trace satırında `eye`. Menü "Gaze Test…": 3×3 nokta, 2.5 s, test sırasında çıkış duraklatılır
+     ve trace kaydı alınır, nokta zamanları `tests/*-gaze.json`. Analiz: `tools/analyze_gaze.py` (birini dışarıda bırak
+     doğrusal model; kafa / göz / kafa+göz).
+     **Sonuç (1 koşu, gözlüklü, ~65 cm):** kafa yaw sabit (0.6° oynama). ARKit göz yaw aralığı sadece 15.5° (ekran ~45°
+     göz dönüşü gerektirir → ~3× sıkışık) ve asimetrik (sol −5°, sağ +10°). Birini dışarıda bırak hatası: sadece göz
+     x ≈ 9°, y ≈ 3°; kafa+göz x ≈ 5°, y ≈ 4°. → Nişan/kilitlenme için çok kaba; ancak kaba bölge (3×3 ≈ 19° hücre)
+     ya da "kenara bakınca görüşü kaydır" (extended view) için olası. Karar kullanıcıda.
+     **Gözlüksüz koşu:** göz yaw aralığı 18.9° (gözlüklü 15.5°), hâlâ asimetrik (−5 / +13°), bazı noktalarda sd 2–4°.
+     Sadece göz: x ≈ 7°, y ≈ 2° (gözlüklü 9° / 3°). Gözlük biraz kötüleştiriyor ama gözlüksüz de nişan için çok kaba.
+     (Kafa+göz modeli 9 noktayla 4 özellikte aşırı uyuyor, gözlüksüzde 7.5°.)
+   - **Ayrıntılı kalibrasyon (D: 25 kalibrasyon + 8 ayrı doğrulama noktası, 2 s, gözlüksüz):** göz yaw aralığı 21.8°
+     (sol −7 / sağ +15°, sağ kenarda sd 3–4° — kararsız). **Görülmemiş doğrulama noktalarında, eğrisel (quadratic)
+     sadece-göz modeli: x ≈ 3.1° (%5.5 ekran genişliği), y ≈ 1.8°, en kötü nokta 9.2°.** Doğrusal: x 4.0° / en kötü 13°.
+     → "Bak-bas göz sıçraması" (kullanıcı fikri) için umut verici; quadratic model + kalibrasyon kullanılacak.
+   - **Göz sıçraması (2026-11-17, HOTAS düğme 2):** `GazeCalibration` (quadratic, Gaze Test D sonrası otomatik fit →
+     `~/Library/Application Support/HeadLink/gaze-calibration.json`; mevcut test ile oluşturuldu: doğrulama hatası %5.5
+     genişlik / %5.6 yükseklik, ekran 1920×1080 pt). Daemon son 0.3 s göz ortancasını status'ta verir; app tahmin edilen
+     noktayı merkeze getirecek `snap(dx,dy)` gönderir → Mapper ofseti (glide, limit korunur, recenter sıfırlar).
+     Ölçek `gazeCountsPerScreen` (oyun FOV'una bağlı; Nuclear 450, MSFS 600 — tahmin, denemeyle ayarlanacak);
+     Pointing Test'te otomatik ekran genişliği (1 count = 1 pt). Testler: 28.
+     **İlk deneme: "asla baktığım yere gitmiyor".** Tasarım hataları: (1) ARKit göz açısı kafaya göre — kafa dönükken
+     bakış = göz + kafa; düzeltme: kafanın recenter pozuna göre açısı / `screenVisualWidth` (57°) eklenir (status'ta
+     headYaw/headPitch). **Recenter ekran ortasına bakarken yapılmalı.** (2) Testte imleç ortada değil → sıçrama imleçten
+     bakış noktasına. Teşhis: testte sarı artı = tahmin edilen bakış noktası (1.5 s); menüde "Gaze → (x,y) eye… head…".
+     İkinci deneme: "göz tahmini zayıf, genelde aşağı sapıyor" → sabit kayma. **Kayma düzeltmesi:** her recenter'da
+     (ekran ortasına bakarken) model tahmini − merkez = bias kaydedilir, sonraki sıçramalardan çıkarılır (app'te, oturum boyu).
+     Üçüncü: "sadece azaldı" → kafa terimi varsayımı (57°) şüpheli. **Veriden öğrenme:** Pointing Test her düğme 2 basışını
+     hedefle etiketleyip kaydeder (`gazeSamples`); `GazeCalibration` isteğe bağlı kafa terimleri (8 katsayı, `usesHead`);
+     `tools/refit_gaze.py` ayrıntılı kalibrasyon noktaları (`tests/gaze-calibration-dots.json`, arşivlendi) + basışlarla
+     yeniden kurar, sistematik/rastgele hata ayrımını raporlar, `--write` ile kaydeder (menü Reload Profile yükler).
+     Kullanıcı gözlemi: her bakıştan sonra recenter edince tahmin daha isabetli → hata kafa hareketiyle büyüyor.
+     Kullanıcının protokolü: **Gaze Test "A" (nişan) modu** — ortada odak noktası, takip duraklatılmış, her hedef için
+     merkeze bak → düğme 3 (kayma sıfırla) → hedefe bak → düğme 2 (sadece tahmin + sarı artı, kamera oynamaz), 20 hedef →
+     `tests/*-gazeaim.json`; analiz `tools/analyze_gaze_aim.py` (bölgeye göre işaretli hata).
+     **Nişan testi sonucu (20 hedef, kafa ±1° sabit, her hedefte kayma sıfırlama):** |x| %8.2 genişlik (≈4.7°), |y| %10
+     yükseklik (≈3.2°); medyan uzaklık 157 pt / 1920, %80'lik 328 pt. Kalan sistematik: sağda +%12, solda −%5 (yatay ölçek
+     ~%25 fazla; scale 0.80), dikeyde her yerde yukarı −%8 (merkez biası +0.12 ama ölçek farklı). → Kalibrasyon oturumlar
+     arasında **ölçek** olarak da kayıyor; tek noktalı kayma düzeltmesi yetmiyor. Hızlı ofset+ölçek yeniden ayarı
+     (birini dışarıda bırak) x %4.6, y %7.1'e indirir — pratik taban. 1 kötü recenter okuması (bias x +0.51, muhtemelen göz
+     kırpma) tahmini köşeye fırlattı → recenter'da göz verisi kontrolü gerekir.
+     **Hızlı ayar (Gaze Test → Q, oturum başına ~10 s):** 5 nokta (merkez + köşeler 0.15/0.85), nokta başına 1.1 s
+     yerleşme + 5 status örneğinin ortancası; eksen başına kayma+ölçek (`GazeAdjust`, `gaze-adjust.json`). Sıçrama:
+     ham model (+ kafa) → adjust → − recenter bias. **Göz kırpma koruması:** recenter'da yeni bias öncekinden > 0.2
+     farklıysa (ilk seferde |bias| > 0.2) yok sayılır + Funk sesi. Testler: 30.
+     **Hızlı ayar sonucu: daha kötü.** Ayar dikey ölçeği 2.0 buldu (aşağı bakınca göz kapağı iniyor, ARKit göz pitch'i
+     doyuyor → 5 noktalık doğrusal fit büyütüyor). Nişan testi: |x| %9.5, |y| %14.2 (ayarsız ilk koşu %8.2 / %10);
+     bölgeye göre sapmalar dağınık (solda x +%19, sağda y −%21). Arada bir koşuda kafa ±13° oynadı → |x| %16.6.
+     **Sonuç: iPhone ARKit göz tahmini oturumdan oturuma ve bakış yönüne göre kararsız; göz sıçraması güvenilir değil.**
+     **RAFA KALDIRILDI (2026-11-17):** düğme 2 profillerden çıkarıldı, hızlı ayar dosyası `gaze-adjust.rejected.json` olarak
+     devre dışı. Kod, Gaze Test (Space/D/A/Q), analiz scriptleri ve iPhone göz verisi duruyor — daha iyi sensör/yöntem
+     (ör. ham ön kamera görüntüsünden göz bebeği modeli, Tobii) gelirse altyapı hazır. Mac kamerası: kapak kapalı +
+     sadece RGB, ARKit yok → alternatif değil.
 4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
 
 ## Amaç

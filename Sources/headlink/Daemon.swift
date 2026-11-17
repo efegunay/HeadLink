@@ -104,8 +104,10 @@ final class Daemon {
             engine?.setPrecise(on)
         case .active(let on):
             engine?.setActive(on)
+        case .snap(let dx, let dy):
+            engine?.snap(dx: dx, dy: dy)
         case .record(let seconds):
-            startRecording(seconds: min(max(seconds, 1), 60))
+            startRecording(seconds: min(max(seconds, 1), 120))
         case .load(let name, let json):
             do {
                 settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
@@ -138,6 +140,10 @@ final class Daemon {
             s.active = e.active
             s.receiving = e.receiving
             s.sender = e.sender
+            s.eyeYaw = e.eyeYaw
+            s.eyePitch = e.eyePitch
+            s.headYaw = e.headYaw
+            s.headPitch = e.headPitch
         }
         return s
     }

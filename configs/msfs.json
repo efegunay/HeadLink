@@ -3,6 +3,7 @@
   "filterBeta": 0.05,
   "filterMinCutoff": 0.3,
   "gapGlide": 0.25,
+  "gazeCountsPerScreen": 600,
   "holdMouseButton": 2,
   "maxSpeed": 550,
   "outputHz": 250,

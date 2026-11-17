@@ -7,19 +7,26 @@ public struct Pose: Sendable {
     /// Camera capture time on the sender's clock (s). Only HeadLinkPhone sends it
     /// (as a 7th double); plain opentrack senders (SmoothTrack) leave it nil.
     public var captureTime: Double?
+    /// Eye gaze relative to the head (degrees), HeadLinkPhone only (doubles 8-9).
+    public var eyeYaw: Double?
+    public var eyePitch: Double?
 
-    /// Parses the opentrack UDP format: 6 little-endian doubles (48 bytes),
-    /// optionally followed by a capture timestamp (56 bytes).
+    /// Parses the opentrack UDP format: 6 little-endian doubles (48 bytes), optionally
+    /// followed by a capture timestamp (56 bytes) and eye yaw/pitch (72 bytes).
     public init?(opentrack data: Data) {
         guard data.count >= 48 else { return nil }
-        let count = data.count >= 56 ? 7 : 6
+        let count = data.count >= 72 ? 9 : (data.count >= 56 ? 7 : 6)
         let v: [Double] = data.withUnsafeBytes { raw in
             (0..<count).map { i in
                 Double(bitPattern: UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: i * 8, as: UInt64.self)))
             }
         }
         (x, y, z, yaw, pitch, roll) = (v[0], v[1], v[2], v[3], v[4], v[5])
-        captureTime = count == 7 && v[6].isFinite && v[6] > 0 ? v[6] : nil
+        captureTime = count >= 7 && v[6].isFinite && v[6] > 0 ? v[6] : nil
+        if count >= 9, v[7].isFinite, v[8].isFinite {
+            eyeYaw = v[7]
+            eyePitch = v[8]
+        }
     }
 }
 

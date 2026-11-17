@@ -24,11 +24,25 @@ final class AppModel: ObservableObject {
     private let buttons = HIDButtonMonitor()
     private var settings = Settings()
     private let pointingTest = PointingTestController()
+    private let gazeTest = GazeTestController()
     /// True while the pointing test window is open: tracking must run regardless of
     /// the profile's targetBundleID (the test window, not the game, is frontmost).
     private var testing = false
     /// Precision button currently held (from HOTAS events), recorded per test trial.
     private var preciseHeld = false
+
+    static let calibrationFile = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("HeadLink/gaze-calibration.json")
+    /// Eye → screen model from the last detailed Gaze Test (nil = gaze snap unavailable).
+    private var gazeCalibration: GazeCalibration? = AppModel.loadCalibration()
+
+    static func loadCalibration() -> GazeCalibration? {
+        guard let data = try? Data(contentsOf: calibrationFile) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(GazeCalibration.self, from: data)
+    }
 
     static let testsDirectory = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -88,7 +102,169 @@ final class AppModel: ObservableObject {
 
     // MARK: - Actions
 
-    func recenter() { send(.recenter) }
+    /// Gaze drift correction (screen fractions), measured at every recenter: the user looks
+    /// at the screen center then, so whatever the model predicts there is bias.
+    private var gazeBias = (x: 0.0, y: 0.0)
+    private var gazeBiasSet = false
+
+    /// Per-session offset + scale from the quick adjustment (Gaze Test → Q).
+    static let adjustFile = calibrationFile.deletingLastPathComponent().appendingPathComponent("gaze-adjust.json")
+    private var gazeAdjust: GazeAdjust = {
+        (try? Data(contentsOf: AppModel.adjustFile)).flatMap { try? JSONDecoder().decode(GazeAdjust.self, from: $0) } ?? GazeAdjust()
+    }()
+
+    /// Model output for the current eyes + head, before drift correction (screen fractions).
+    /// `headOverride` lets recenter evaluate it at head (0, 0).
+    private func rawGaze(_ status: ControlStatus, model: GazeCalibration, headOverride: (Double, Double)? = nil) -> (x: Double, y: Double)? {
+        guard let yaw = status.eyeYaw, let pitch = status.eyePitch else { return nil }
+        let (headYaw, headPitch) = headOverride ?? (status.headYaw ?? 0, status.headPitch ?? 0)
+        var e = model.predict(eyeYaw: yaw, eyePitch: pitch, headYaw: headYaw, headPitch: headPitch)
+        if !model.usesHead {
+            // Eye-only model: add the head rotation assuming the screen's visual size.
+            let visualHeight = settings.screenVisualWidth * model.screenHeight / model.screenWidth
+            e.x += headYaw / settings.screenVisualWidth
+            e.y -= headPitch / visualHeight
+        }
+        return gazeAdjust.apply(e)
+    }
+
+    private func fetchStatus() async -> ControlStatus? {
+        await withCheckedContinuation { continuation in
+            client.send(.status) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func recenter() {
+        // Read the eyes before the daemon recenters; after recenter this pose is head (0, 0)
+        // and the user is looking at the screen center.
+        if let model = gazeCalibration {
+            client.send(.status) { [weak self] status in
+                Task { @MainActor in
+                    guard let self, let status, let g = self.rawGaze(status, model: model, headOverride: (0, 0)) else { return }
+                    let bias = (x: g.x - 0.5, y: g.y - 0.5)
+                    // Blink guard: a closed or half-closed eye gives a wild reading; keep the old bias.
+                    let jump = self.gazeBiasSet ? max(abs(bias.x - self.gazeBias.x), abs(bias.y - self.gazeBias.y))
+                                                : max(abs(bias.x), abs(bias.y))
+                    if jump > 0.2 {
+                        self.message = String(format: "Recenter: gaze reading ignored (jump %.2f, blink?)", jump)
+                        NSSound(named: "Funk")?.play()
+                        return
+                    }
+                    self.gazeBias = bias
+                    self.gazeBiasSet = true
+                }
+            }
+        }
+        send(.recenter)
+    }
+
+    /// Gaze accuracy experiment: pauses mouse output, records a trace with eye data and
+    /// saves the dot schedule; analysis happens offline.
+    func openGazeTest() {
+        let wasPaused = status?.paused ?? false
+        send(.pause(true))
+        gazeTest.onClose = { [weak self] in
+            if !wasPaused { self?.send(.pause(false)) }
+        }
+        gazeTest.show(startRecording: { [weak self] seconds in
+            self?.send(.record(seconds: seconds))
+        }, save: { [weak self] data in
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            try? FileManager.default.createDirectory(at: Self.testsDirectory, withIntermediateDirectories: true)
+            let url = Self.testsDirectory.appendingPathComponent("\(formatter.string(from: Date()))-gaze.json")
+            guard (try? data.write(to: url)) != nil else { return nil }
+            // The daemon closes the trace ~1.5 s after the last dot; calibrate after that.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self?.calibrateGaze(schedule: data) }
+            return url.path
+        }, saveAim: { data in
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let url = Self.testsDirectory.appendingPathComponent("\(formatter.string(from: Date()))-gazeaim.json")
+            return (try? data.write(to: url)) != nil ? url.path : nil
+        }, rawGaze: { [weak self] in
+            // Quick adjustment samples the uncorrected model (no previous adjust, no bias).
+            guard let self, let model = self.gazeCalibration, let status = await self.fetchStatus() else { return nil }
+            let saved = self.gazeAdjust
+            self.gazeAdjust = GazeAdjust()
+            defer { self.gazeAdjust = saved }
+            return self.rawGaze(status, model: model)
+        }, applyAdjust: { [weak self] adjust in
+            guard let self else { return }
+            self.gazeAdjust = adjust
+            self.gazeBias = (0, 0)       // the adjustment absorbs the offset; next recenter re-measures
+            self.gazeBiasSet = false
+            try? JSONEncoder().encode(adjust).write(to: Self.adjustFile)
+            self.message = String(format: "Gaze adjusted: scale x %.2f y %.2f", adjust.scaleX, adjust.scaleY)
+        })
+    }
+
+    /// Fits the gaze model from a *detailed* Gaze Test (one with validation dots).
+    private func calibrateGaze(schedule: Data) {
+        guard let trace = try? String(contentsOfFile: "/Library/Logs/HeadLink-trace.txt", encoding: .utf8),
+              let parsed = GazeCalibration.dots(trace: trace, schedule: schedule),
+              parsed.dots.contains(where: \.isValidation) else { return } // quick test: no calibration
+        guard let model = GazeCalibration.fit(dots: parsed.dots, screenWidth: parsed.width, screenHeight: parsed.height) else {
+            message = "Gaze calibration failed (too few dots tracked)"
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(model).write(to: Self.calibrationFile)
+        gazeCalibration = model
+        let ex = (model.validationErrorX ?? 0) * 100, ey = (model.validationErrorY ?? 0) * 100
+        message = String(format: "Gaze calibrated: error %.1f%% width, %.1f%% height", ex, ey)
+    }
+
+    /// Gaze snap: turn the camera so the point the eyes look at comes to the screen center.
+    func gazeSnap() {
+        guard let model = gazeCalibration else {
+            message = "Gaze snap needs a calibration: Gaze Test… → D"
+            NSSound(named: "Funk")?.play()
+            return
+        }
+        client.send(.status) { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                // ARKit eye angles are relative to the head; the calibration was taken facing the
+                // screen center, so the head's rotation from the recenter pose is added (see rawGaze).
+                guard let status, let yaw = status.eyeYaw, let pitch = status.eyePitch,
+                      let e = self.rawGaze(status, model: model) else {
+                    self.message = "Gaze snap: no eye data (update the iPhone app?)"
+                    return
+                }
+                let headYaw = status.headYaw ?? 0, headPitch = status.headPitch ?? 0
+                let x = min(max(e.x - self.gazeBias.x, 0), 1)
+                let y = min(max(e.y - self.gazeBias.y, 0), 1)
+                if self.gazeTest.isAiming {
+                    // Aim test: measure only, never move the camera.
+                    self.gazeTest.session?.aimSample(predicted: CGPoint(x: x, y: y), eyeYaw: yaw, eyePitch: pitch,
+                                                     headYaw: headYaw, headPitch: headPitch, bias: self.gazeBias)
+                    return
+                }
+                let dx: Double, dy: Double
+                if self.testing, let cursor = self.pointingTest.cursor {
+                    // Pointing test: 1 count = 1 point; jump from the test cursor to the gaze point.
+                    dx = x * model.screenWidth - cursor.x
+                    dy = y * model.screenHeight - cursor.y
+                    let point = CGPoint(x: x * model.screenWidth, y: y * model.screenHeight)
+                    self.pointingTest.showGaze(point)
+                    self.pointingTest.recordGaze(predicted: point, eyeYaw: yaw, eyePitch: pitch,
+                                                 headYaw: headYaw, headPitch: headPitch)
+                } else {
+                    // Game: the crosshair is the screen center.
+                    let perWidth = self.settings.gazeCountsPerScreen
+                    dx = (x - 0.5) * perWidth
+                    dy = (y - 0.5) * perWidth * model.screenHeight / model.screenWidth
+                }
+                self.message = String(format: "Gaze → (%.2f, %.2f)  eye %+.1f %+.1f  head %+.1f %+.1f  bias %+.2f %+.2f",
+                                      x, y, yaw, pitch, headYaw, headPitch,
+                                      self.gazeBias.x, self.gazeBias.y)
+                self.send(.snap(dx: dx, dy: dy))
+            }
+        }
+    }
 
     func openPointingTest() {
         testing = true
@@ -133,6 +309,7 @@ final class AppModel: ObservableObject {
     }
 
     func loadSelectedProfile() {
+        gazeCalibration = Self.loadCalibration()
         guard let name = selectedProfile ?? profiles.first else {
             message = "No profiles in \(Self.profilesDirectory.path)"
             return
@@ -188,6 +365,9 @@ final class AppModel: ObservableObject {
         }
         if pressed, settings.pauseButton?.matches(device: device, button: button) == true {
             togglePause()
+        }
+        if pressed, settings.gazeButton?.matches(device: device, button: button) == true {
+            gazeSnap()
         }
     }
 

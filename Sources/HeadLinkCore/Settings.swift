@@ -80,6 +80,14 @@ public struct Settings: Codable, Sendable {
     public var recenterButton: ButtonBinding? = nil
     /// Button that toggles pause (same as ⌃⌥P) when pressed.
     public var pauseButton: ButtonBinding? = nil
+    /// Gaze snap: pressing this turns the camera toward where the eyes look (needs a
+    /// detailed Gaze Test calibration). `gazeCountsPerScreen` = counts that turn the camera
+    /// by one screen width in this game (depends on its FOV; tune by trial).
+    public var gazeButton: ButtonBinding? = nil
+    public var gazeCountsPerScreen: Double = 600
+    /// Visual angle of the screen width at the seating distance (degrees): converts head
+    /// rotation into screen fractions for gaze snap. 32" (70.8 cm) at ~65 cm ≈ 57°.
+    public var screenVisualWidth: Double = 57
 
     public struct ButtonBinding: Codable, Sendable {
         /// Case-insensitive substring of the device's product name; nil = any device.
@@ -103,7 +111,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, holdMouseButton, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -134,6 +142,9 @@ public struct Settings: Codable, Sendable {
         precisionButton = try c.decodeIfPresent(ButtonBinding.self, forKey: .precisionButton) ?? d.precisionButton
         recenterButton = try c.decodeIfPresent(ButtonBinding.self, forKey: .recenterButton) ?? d.recenterButton
         pauseButton = try c.decodeIfPresent(ButtonBinding.self, forKey: .pauseButton) ?? d.pauseButton
+        gazeButton = try c.decodeIfPresent(ButtonBinding.self, forKey: .gazeButton) ?? d.gazeButton
+        gazeCountsPerScreen = try c.decodeIfPresent(Double.self, forKey: .gazeCountsPerScreen) ?? d.gazeCountsPerScreen
+        screenVisualWidth = try c.decodeIfPresent(Double.self, forKey: .screenVisualWidth) ?? d.screenVisualWidth
         holdMouseButton = try c.decodeIfPresent(Int.self, forKey: .holdMouseButton) ?? d.holdMouseButton
         allowedSender = try c.decodeIfPresent(String.self, forKey: .allowedSender) ?? d.allowedSender
         targetBundleID = try c.decodeIfPresent(String.self, forKey: .targetBundleID) ?? d.targetBundleID

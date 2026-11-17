@@ -41,6 +41,10 @@ public struct Mapper {
     private var lastTargetY = 0.0
     private var lastTime: Double?
 
+    /// Gaze snap: camera offset (counts) added on top of the head mapping; cleared by recenter.
+    private var snapX = 0.0
+    private var snapY = 0.0
+
     public init(settings: Settings) {
         yawAxis = settings.yaw
         pitchAxis = settings.pitch
@@ -64,6 +68,17 @@ public struct Mapper {
         cameraY = lastTargetY
     }
 
+    /// Head angle (filtered, degrees) relative to the recenter pose — i.e. relative to
+    /// facing the screen center if the user recentered while looking at it.
+    public var headOffset: (yaw: Double, pitch: Double) { (lastYaw - centerYaw, lastPitch - centerPitch) }
+
+    /// Shifts the camera by (dx, dy) counts on top of the head mapping (gaze snap).
+    public mutating func snap(dx: Double, dy: Double) {
+        snapX += dx
+        snapY += dy
+        if let limit = yawAxis.limit { snapX = min(max(snapX, -2 * limit), 2 * limit) }
+    }
+
     /// Gompertz speed curve (Evaluation of control modes for head motion-based control,
     /// MeMeA 2015): ~0 for small offsets, rising through the middle, saturating at
     /// `precisionMaxSpeed` around `precisionRange` degrees. Returns signed counts/s.
@@ -85,6 +100,8 @@ public struct Mapper {
         lastFullY = 0
         anchorX = 0
         anchorY = 0
+        snapX = 0
+        snapY = 0
         anchorYaw = lastYaw
         anchorPitch = lastPitch
         cameraX = 0
@@ -134,6 +151,11 @@ public struct Mapper {
         }
         lastTargetX = targetXD
         lastTargetY = targetYD
+        // Gaze snap offset; the game's view limit still applies to the total.
+        targetXD += snapX
+        targetYD += snapY
+        if let limit = yawAxis.limit { targetXD = min(max(targetXD, -limit), limit) }
+        if let limit = pitchAxis.limit { targetYD = min(max(targetYD, -limit), limit) }
         let targetX = Int(targetXD.rounded())
         let targetY = Int(targetYD.rounded())
 

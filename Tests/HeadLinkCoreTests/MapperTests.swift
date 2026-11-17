@@ -158,4 +158,26 @@ final class MapperTests: XCTestCase {
         XCTAssertEqual(total.0, 0, "after release the camera follows the head again")
         XCTAssertEqual(total.1, 0)
     }
+
+    func testSnapShiftsCameraAndRecenterClearsIt() {
+        var m = Mapper(settings: makeSettings())
+        _ = m.update(yaw: 0, pitch: 0, emit: true)
+        m.snap(dx: 120, dy: -40)
+        let d = m.update(yaw: 0, pitch: 0, emit: true)
+        XCTAssertEqual(d.dx, 120)
+        XCTAssertEqual(d.dy, -40)
+        XCTAssertEqual(m.update(yaw: 1, pitch: 0, emit: true).dx, 10, "head mapping continues on top of the snap")
+        m.recenter()
+        // Recenter makes the current pose neutral and clears the snap offset (camera stays put).
+        XCTAssertEqual(m.update(yaw: 1, pitch: 0, emit: true).dx, 0)
+    }
+
+    func testSnapRespectsYawLimit() {
+        var s = makeSettings()
+        s.yaw.limit = 100
+        var m = Mapper(settings: s)
+        _ = m.update(yaw: 0, pitch: 0, emit: true)
+        m.snap(dx: 500, dy: 0)
+        XCTAssertEqual(m.update(yaw: 0, pitch: 0, emit: true).dx, 100, "total camera offset stays within the limit")
+    }
 }

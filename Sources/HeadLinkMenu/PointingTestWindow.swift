@@ -16,6 +16,23 @@ final class PointingSession: ObservableObject {
     @Published private(set) var dwellProgress = 0.0
     @Published private(set) var summary: PointingTest.Summary?
     @Published private(set) var savedPath: String?
+    /// Where gaze snap estimated the eyes were looking (debug marker, shown briefly).
+    @Published var gazeMarker: CGPoint?
+
+    /// Gaze snap presses during the run, labeled with the target the user was looking at.
+    struct GazeSample: Codable {
+        var targetX, targetY: Double          // normalized
+        var predictedX, predictedY: Double    // normalized, as used for the snap
+        var eyeYaw, eyePitch, headYaw, headPitch: Double
+    }
+    private(set) var gazeSamples: [GazeSample] = []
+
+    func recordGaze(predicted: CGPoint, eyeYaw: Double, eyePitch: Double, headYaw: Double, headPitch: Double) {
+        guard phase == .running, let trial = currentTrial, size.width > 0, size.height > 0 else { return }
+        gazeSamples.append(.init(targetX: trial.to.x / size.width, targetY: trial.to.y / size.height,
+                                 predictedX: predicted.x / size.width, predictedY: predicted.y / size.height,
+                                 eyeYaw: eyeYaw, eyePitch: eyePitch, headYaw: headYaw, headPitch: headPitch))
+    }
 
     let dwell = 0.5
     let timeout = 8.0
@@ -59,6 +76,7 @@ final class PointingSession: ObservableObject {
                                          center: center)
         cursor = center // every run (also "run again") starts from the screen center
         results = []
+        gazeSamples = []
         summary = nil
         savedPath = nil
         trialIndex = 0
@@ -140,10 +158,14 @@ final class PointingSession: ObservableObject {
             let s = PointingTest.summarize(results)
             summary = s
             phase = .done
-            struct Report: Encodable { var test: String; var summary: PointingTest.Summary; var trials: [PointingTest.TrialResult] }
+            struct Report: Encodable {
+                var test: String; var summary: PointingTest.Summary; var trials: [PointingTest.TrialResult]
+                var gazeSamples: [GazeSample]
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            if let data = try? encoder.encode(Report(test: fine ? "fine" : "standard", summary: s, trials: results)) {
+            if let data = try? encoder.encode(Report(test: fine ? "fine" : "standard", summary: s, trials: results,
+                                                     gazeSamples: gazeSamples)) {
                 savedPath = save(data, fine)
             }
         } else {
@@ -175,6 +197,12 @@ struct PointingTestView: View {
                         context.fill(Path(ellipseIn: rect), with: .color(.blue.opacity(0.35 + 0.65 * session.dwellProgress)))
                         let c = session.cursor
                         context.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.white))
+                        if let g = session.gazeMarker {
+                            var cross = Path()
+                            cross.move(to: CGPoint(x: g.x - 12, y: g.y)); cross.addLine(to: CGPoint(x: g.x + 12, y: g.y))
+                            cross.move(to: CGPoint(x: g.x, y: g.y - 12)); cross.addLine(to: CGPoint(x: g.x, y: g.y + 12))
+                            context.stroke(cross, with: .color(.yellow), lineWidth: 2)
+                        }
                     }
                     VStack {
                         Text("\(min(session.trialIndex + 1, session.trials.count)) / \(session.trials.count)   ·   Esc: cancel")
@@ -275,6 +303,24 @@ final class PointingTestController {
         mouse.mouseInput?.mouseMovedHandler = { [weak self] _, dx, dy in
             Task { @MainActor in self?.session?.move(dx: Double(dx), dy: Double(dy)) }
         }
+    }
+
+    func recordGaze(predicted: CGPoint, eyeYaw: Double, eyePitch: Double, headYaw: Double, headPitch: Double) {
+        session?.recordGaze(predicted: predicted, eyeYaw: eyeYaw, eyePitch: eyePitch, headYaw: headYaw, headPitch: headPitch)
+    }
+
+    /// Shows the estimated gaze point for 1.5 s (gaze snap debugging).
+    func showGaze(_ point: CGPoint) {
+        session?.gazeMarker = point
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            if self?.session?.gazeMarker == point { self?.session?.gazeMarker = nil }
+        }
+    }
+
+    /// Current test cursor (points, top-left origin) while a run is in progress.
+    var cursor: CGPoint? {
+        guard let session, case .running = session.phase else { return nil }
+        return session.cursor
     }
 
     func close() {

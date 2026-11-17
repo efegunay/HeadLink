@@ -50,6 +50,8 @@ public final class Engine {
         var glide: Double?
     }
     private var pending: [Pending] = []
+    /// Recent eye gaze samples (arrival time), for gaze snap.
+    private var eyeSamples: [(time: Double, yaw: Double, pitch: Double)] = []
     private var limiter: SpeedLimiter
     /// Whether `holdMouseButton` is currently reported as down.
     private var buttonHeld = false
@@ -118,14 +120,32 @@ public final class Engine {
         public var active: Bool
         public var receiving: Bool
         public var sender: String?
+        public var eyeYaw: Double?
+        public var eyePitch: Double?
+        public var headYaw: Double
+        public var headPitch: Double
+    }
+
+    /// Gaze snap: smooth camera shift by (dx, dy) counts on top of the head mapping.
+    public func snap(dx: Double, dy: Double) {
+        queue.async {
+            self.mapper.snap(dx: dx, dy: dy)
+            self.pendingGlide = self.settings.gapGlide
+            self.log?(String(format: "gaze snap %+.0f %+.0f", dx, dy))
+        }
     }
 
     public func status() -> Status {
         queue.sync {
             let now = ProcessInfo.processInfo.systemUptime
+            // Median of recent eye samples: robust to blinks and single-frame glitches.
+            let recent = eyeSamples.filter { now - $0.time < 0.3 }
+            func median(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.sorted()[v.count / 2] }
             return Status(paused: paused, precise: mapper.isPrecise, active: active,
                           receiving: lastPacketTime.map { now - $0 < 0.5 } ?? false,
-                          sender: lastSender)
+                          sender: lastSender,
+                          eyeYaw: median(recent.map(\.yaw)), eyePitch: median(recent.map(\.pitch)),
+                          headYaw: mapper.headOffset.yaw, headPitch: mapper.headOffset.pitch)
         }
     }
 
@@ -198,6 +218,10 @@ public final class Engine {
             log?(String(format: "tracking gap %.0f ms", gapLength * 1000))
         }
         lastPacketTime = now
+        if let eyeYaw = pose.eyeYaw, let eyePitch = pose.eyePitch {
+            eyeSamples.append((now, eyeYaw, eyePitch))
+            eyeSamples.removeAll { now - $0.time > 0.5 }
+        }
 
         // Sample time: when the phone's camera captured this pose, on our clock. Wi-Fi
         // jitter shifts arrival times by a few ms; capture times are evenly spaced.
@@ -229,8 +253,9 @@ public final class Engine {
         let delta = mapper.update(yaw: yaw, pitch: pitch, emit: emit, time: sampleTime)
 
         if trace {
-            log?(String(format: "trace t %.4f raw %+.2f %+.2f filt %+.2f %+.2f dx %d dy %d cap %.4f",
-                        now, pose.yaw, pose.pitch, yaw, pitch, delta.dx, delta.dy, pose.captureTime ?? 0))
+            log?(String(format: "trace t %.4f raw %+.2f %+.2f filt %+.2f %+.2f dx %d dy %d cap %.4f eye %+.2f %+.2f",
+                        now, pose.yaw, pose.pitch, yaw, pitch, delta.dx, delta.dy, pose.captureTime ?? 0,
+                        pose.eyeYaw ?? 0, pose.eyePitch ?? 0))
         }
 
         if outputTimer != nil {

@@ -21,6 +21,8 @@ public enum ControlCommand: Codable, Sendable {
     case load(profile: String, json: String)
     /// Write a raw trace (poses incl. capture times + output steps) for tuning.
     case record(seconds: Double)
+    /// Gaze snap: shift the camera by these counts (smoothly) on top of the head mapping.
+    case snap(dx: Double, dy: Double)
 }
 
 public struct ControlStatus: Codable, Sendable {
@@ -34,6 +36,12 @@ public struct ControlStatus: Codable, Sendable {
     public var profile: String?
     public var error: String?
     public var recording = false
+    /// Median ARKit eye angles over the last ~0.3 s (HeadLinkPhone only).
+    public var eyeYaw: Double?
+    public var eyePitch: Double?
+    /// Head angle (degrees) relative to the recenter pose.
+    public var headYaw: Double?
+    public var headPitch: Double?
 
     public init() {}
 }

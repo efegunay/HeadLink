@@ -103,11 +103,17 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
         if yawReference == nil { yawReference = rawYaw }
         let yaw = Self.wrap(rawYaw - (yawReference ?? 0))
 
+        // Eye gaze relative to the head (degrees), from ARKit's estimated look-at point in
+        // face space (+z out of the face). Coarse; used for the gaze accuracy experiment.
+        let look = face.lookAtPoint
+        let eyeYaw = Double(atan2(look.x, look.z)) * 180 / .pi
+        let eyePitch = Double(atan2(look.y, look.z)) * 180 / .pi
+
         let position = m.columns.3 // meters
-        // 7th double = capture time (s, device uptime). The Mac uses it to undo Wi-Fi
-        // timing jitter; plain opentrack receivers just read the first 6.
+        // HeadLink extension after the 6 opentrack doubles: 7 = capture time (s, device
+        // uptime, undoes Wi-Fi jitter), 8-9 = eye yaw/pitch. Plain opentrack receivers read 6.
         send([Double(position.x) * 100, Double(position.y) * 100, Double(position.z) * 100, yaw, pitch, roll,
-              frame.timestamp])
+              frame.timestamp, eyeYaw, eyePitch])
         packetCount += 1
         publish(now: now, visible: true, yaw: yaw, pitch: pitch, roll: roll)
     }
@@ -119,7 +125,7 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Helpers
 
     private func send(_ values: [Double]) {
-        var data = Data(capacity: 56)
+        var data = Data(capacity: 72)
         for value in values {
             var le = value.bitPattern.littleEndian
             withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
