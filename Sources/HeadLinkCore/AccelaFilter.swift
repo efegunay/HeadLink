@@ -54,3 +54,44 @@ public struct AccelaFilter {
         return next
     }
 }
+
+/// Speed-dependent latency compensation (Oculus Rift head tracking, ICRA 2014): extrapolate
+/// the filtered angle along its current angular velocity by a lead time that grows with
+/// speed. Slow motion and rest get no lead (prediction amplifies noise there), fast turns
+/// get up to `maxLead` seconds — offsetting the jitter buffer + output smoothing lag.
+public struct LeadPredictor {
+    public var maxLead: Double
+    /// Below this speed (deg/s) no lead; full lead at `fullSpeed` and above.
+    public var minSpeed = 10.0
+    public var fullSpeed = 60.0
+    /// Velocity smoothing time constant (s).
+    public var velocityTime = 0.03
+
+    private var last: (yaw: Double, pitch: Double, time: Double)?
+    private var velocity = (yaw: 0.0, pitch: 0.0)
+
+    public init(maxLead: Double) {
+        self.maxLead = maxLead
+    }
+
+    public mutating func reset() {
+        last = nil
+        velocity = (0, 0)
+    }
+
+    /// - Returns: the predicted (yaw, pitch); unchanged when `enabled` is false.
+    public mutating func predict(yaw: Double, pitch: Double, time: Double, enabled: Bool = true) -> (yaw: Double, pitch: Double) {
+        if let last, time > last.time {
+            let dt = min(time - last.time, 0.1)
+            let a = 1 - exp(-dt / velocityTime)
+            velocity.yaw += ((yaw - last.yaw) / dt - velocity.yaw) * a
+            velocity.pitch += ((pitch - last.pitch) / dt - velocity.pitch) * a
+        }
+        last = (yaw, pitch, time)
+        guard enabled, maxLead > 0 else { return (yaw, pitch) }
+        let speed = hypot(velocity.yaw, velocity.pitch)
+        let share = min(max((speed - minSpeed) / (fullSpeed - minSpeed), 0), 1)
+        let lead = maxLead * share
+        return (yaw + velocity.yaw * lead, pitch + velocity.pitch * lead)
+    }
+}

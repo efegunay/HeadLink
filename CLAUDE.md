@@ -188,6 +188,25 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
    - **Hız modu reddedildi (2026-11-17):** kullanıcı "kayıyor gibi, rahat değil" dedi — rate control'ün doğası (kafa ↔ kamera
      konum bağı yok; literatürde de daha az sezgisel, daha çok zihinsel yük). Profiller ve varsayılan `precisionMode`
      "scale"e döndü (kod duruyor). Hassas mod düğmeyi basılı tutmak sorun değil.
+   - **Pointing Test (2026-11-17, literatür önerisi B):** menü "Pointing Test…" → tam ekran ISO 9241-9 testi
+     (`PointingTest.swift` hesaplar: 4 koşul × 13 hedef halka, ISO sırası, We = 4.133·SD, TP = IDe/MT; taşma = hedeften
+     kilit öncesi çıkış; kilit titreşimi = bekleme sırasında RMS). Seçim 0.5 s bekleme. İmleç **GCMouse ham delta**
+     ile (macOS ivmelenmesi yok), 1 count = 1 pt, sistem imleci dondurulur. Test açıkken `active` zorla true.
+     Sonuçlar `~/Library/Application Support/HeadLink/tests/<tarih>-<profil>.json`. Testler: PointingTestTests (21 toplam).
+     İlk koşu (nuclear, normal mod): TP 1.59 bit/s, MT 2.35 s, 0/48 zaman aşımı, kilit titreşimi 4–10 pt, bitiş hatası
+     7.6–17 pt; GCMouse Karabiner mouse'unu görüyor. "Taşma %100" aslında kenar titreşimiydi (ISO TRE) → ölçüm ayrıldı:
+     `reentryRate` (her yeniden giriş) ve `overshootRate` (girişten sonra W/2'den fazla dışarı çıkış, `maxExcursion`).
+     Hata düzeltildi: seçim sonrası `inside` durumu sonraki denemeye taşınıp her denemeye +1 yeniden giriş ekliyordu.
+     Hassas modla büyük halka imkânsız (4× kafa dönüşü) → **ince nişan testi (F)**: A 50/100, W 8/16.
+     **Sonuç (nuclear, scale hassas mod 0.25/0.35):** normal → hassas: TP 1.21 → 1.79 bit/s (+%48), MT 2.86 → 2.12 s,
+     taşma %33 → %12, TRE %57 → %35, zaman aşımı 2 → 0. Hassas mod nesnel olarak doğrulandı.
+     Standart test normal mod: TP 1.54, MT 2.44, taşma %12, TRE %23 (düzeltilmiş), titreşim 6.5 pt.
+   - **Hıza bağlı tahmin (`leadTime`, `LeadPredictor`, 2026-11-17):** filtrelenmiş açının hızı (30 ms yumuşatma) ile ileri
+     tahmin; 10°/s altı 0, 60°/s üstü tam (Nuclear: 40 ms), hassas modda kapalı, boşlukta reset. rec3 kontrolü: sabitken
+     tahmini hız ≤ 2.1°/s → titreşim aynen (0 ms ve 40 ms aynı). Hareket tepe hızı ~46°/s. A/B: pointing test (Space + F,
+     normal mod) leadTime 0.04 vs taban (standart TP 1.54 / taşma %12; ince TP 1.21 / taşma %33). Testler: 24.
+     **Sonuç: fayda yok** (standart TP 1.56 / taşma %17; ince TP 1.20 / taşma %30 / 4 zaman aşımı) → leadTime 0 (kod duruyor).
+     Ders: nişan görevinde sınırlayıcı faktör gecikme değil kafa kontrolü + kazanç (hassas modun büyük etkisi bunu destekliyor).
 4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
 
 ## Amaç

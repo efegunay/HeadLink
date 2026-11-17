@@ -19,6 +19,7 @@ public final class Engine {
     private var receiver: UDPReceiver?
     private var yawFilter: OneEuroFilter
     private var pitchFilter: OneEuroFilter
+    private var lead: LeadPredictor
     private var yawAccela: AccelaFilter
     private var pitchAccela: AccelaFilter
     private var mapper: Mapper
@@ -60,6 +61,7 @@ public final class Engine {
         self.dryRun = dryRun
         yawFilter = OneEuroFilter(minCutoff: settings.filterMinCutoff, beta: settings.filterBeta)
         pitchFilter = OneEuroFilter(minCutoff: settings.filterMinCutoff, beta: settings.filterBeta)
+        lead = LeadPredictor(maxLead: settings.leadTime)
         yawAccela = AccelaFilter(threshold: settings.yaw.smoothing ?? 0, maxTime: settings.smoothingTime)
         pitchAccela = AccelaFilter(threshold: settings.pitch.smoothing ?? 0, maxTime: settings.smoothingTime)
         mapper = Mapper(settings: settings)
@@ -191,6 +193,7 @@ public final class Engine {
             pitchFilter.reset()
             yawAccela.reset()
             pitchAccela.reset()
+            lead.reset()
             glide = settings.gapGlide
             log?(String(format: "tracking gap %.0f ms", gapLength * 1000))
         }
@@ -216,8 +219,11 @@ public final class Engine {
         // One Euro removes high-frequency sensor noise; Accela handles slow wander
         // without discarding deliberate micro-moves.
         let scale = mapper.isPrecise ? settings.precisionSmoothingScale : 1
-        let yaw = yawAccela.filter(yawFilter.filter(pose.yaw, time: sampleTime), time: sampleTime, thresholdScale: scale)
-        let pitch = pitchAccela.filter(pitchFilter.filter(pose.pitch, time: sampleTime), time: sampleTime, thresholdScale: scale)
+        let smoothedYaw = yawAccela.filter(yawFilter.filter(pose.yaw, time: sampleTime), time: sampleTime, thresholdScale: scale)
+        let smoothedPitch = pitchAccela.filter(pitchFilter.filter(pose.pitch, time: sampleTime), time: sampleTime, thresholdScale: scale)
+        // Lead on fast turns offsets buffer + smoothing lag; never while aiming precisely.
+        let (yaw, pitch) = lead.predict(yaw: smoothedYaw, pitch: smoothedPitch, time: sampleTime,
+                                        enabled: !mapper.isPrecise)
 
         let emit = !paused && active && isTargetFrontmost()
         let delta = mapper.update(yaw: yaw, pitch: pitch, emit: emit, time: sampleTime)

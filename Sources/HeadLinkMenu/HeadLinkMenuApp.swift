@@ -58,6 +58,8 @@ struct MenuContent: View {
             model.loadSelectedProfile()
         }
         Button("Open Profiles Folder") { model.openProfilesFolder() }
+        Button("Pointing Test…") { model.openPointingTest() }
+            .disabled(model.status?.engineRunning != true)
         Button("Record 10 s Trace (5 s countdown)") { model.record() }
             .disabled(model.status?.engineRunning != true || model.status?.recording == true || model.countdown != nil)
 

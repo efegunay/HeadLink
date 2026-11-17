@@ -23,6 +23,16 @@ final class AppModel: ObservableObject {
     private let hotkeys = Hotkeys()
     private let buttons = HIDButtonMonitor()
     private var settings = Settings()
+    private let pointingTest = PointingTestController()
+    /// True while the pointing test window is open: tracking must run regardless of
+    /// the profile's targetBundleID (the test window, not the game, is frontmost).
+    private var testing = false
+    /// Precision button currently held (from HOTAS events), recorded per test trial.
+    private var preciseHeld = false
+
+    static let testsDirectory = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("HeadLink/tests", isDirectory: true)
     private var pollTimer: Timer?
     /// The daemon may restart (reinstall, crash): resend the profile when it comes back.
     private var wasReachable = false
@@ -79,6 +89,24 @@ final class AppModel: ObservableObject {
     // MARK: - Actions
 
     func recenter() { send(.recenter) }
+
+    func openPointingTest() {
+        testing = true
+        send(.active(true))
+        pointingTest.onClose = { [weak self] in
+            self?.testing = false
+            self?.updateActive()
+        }
+        let profile = selectedProfile ?? "default"
+        pointingTest.show(isPrecise: { [weak self] in self?.preciseHeld ?? false }) { data, fine in
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            try? FileManager.default.createDirectory(at: Self.testsDirectory, withIntermediateDirectories: true)
+            let kind = fine ? "fine" : "standard"
+            let url = Self.testsDirectory.appendingPathComponent("\(formatter.string(from: Date()))-\(profile)-\(kind).json")
+            return (try? data.write(to: url)) != nil ? url.path : nil
+        }
+    }
     /// 5 s countdown, then a 10 s trace. Sounds mark each second, the start and the end,
     /// because the game is usually fullscreen and the menu bar is hidden.
     func record() {
@@ -152,6 +180,7 @@ final class AppModel: ObservableObject {
 
     private func handleButton(device: String, button: Int, pressed: Bool) {
         if settings.precisionButton?.matches(device: device, button: button) == true {
+            preciseHeld = pressed
             send(.precise(pressed))
         }
         if pressed, settings.recenterButton?.matches(device: device, button: button) == true {
@@ -164,6 +193,7 @@ final class AppModel: ObservableObject {
 
     /// Only move the camera while the game client is frontmost (if the profile names one).
     private func updateActive() {
+        if testing { send(.active(true)); return }
         guard let target = settings.targetBundleID else {
             send(.active(true))
             return

@@ -3,6 +3,7 @@
   "filterBeta": 0.05,
   "filterMinCutoff": 0.3,
   "gapGlide": 0.25,
+  "leadTime": 0,
   "outputHz": 250,
   "outputSpan": 0.017,
   "outputSpring": 0.04,

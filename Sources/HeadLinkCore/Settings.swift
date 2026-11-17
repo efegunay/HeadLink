@@ -51,6 +51,9 @@ public struct Settings: Codable, Sendable {
     public var playoutDelay: Double = 0.03
     /// Late-packet prediction time constant (s); 0 = off. See `Interpolator.predictTime`.
     public var predictTime: Double = 0.03
+    /// Speed-dependent prediction (s): up to this much lead on fast head turns, none when
+    /// slow or in precision mode. 0 = off. See `LeadPredictor`.
+    public var leadTime: Double = 0
     /// Mouse speed cap (counts/s) for games that accelerate fast mouse motion; 0 = off.
     /// Excess motion is delayed, never dropped. See `SpeedLimiter`.
     public var maxSpeed: Double = 0
@@ -100,7 +103,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, holdMouseButton, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, holdMouseButton, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -119,6 +122,7 @@ public struct Settings: Codable, Sendable {
         outputSpring = try c.decodeIfPresent(Double.self, forKey: .outputSpring) ?? d.outputSpring
         playoutDelay = try c.decodeIfPresent(Double.self, forKey: .playoutDelay) ?? d.playoutDelay
         predictTime = try c.decodeIfPresent(Double.self, forKey: .predictTime) ?? d.predictTime
+        leadTime = try c.decodeIfPresent(Double.self, forKey: .leadTime) ?? d.leadTime
         maxSpeed = try c.decodeIfPresent(Double.self, forKey: .maxSpeed) ?? d.maxSpeed
         releaseDecay = try c.decodeIfPresent(Double.self, forKey: .releaseDecay) ?? d.releaseDecay
         smoothingTime = try c.decodeIfPresent(Double.self, forKey: .smoothingTime) ?? d.smoothingTime
