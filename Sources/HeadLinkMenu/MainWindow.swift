@@ -159,11 +159,12 @@ struct OverviewPane: View {
                 Picker(selection: Binding(get: { model.poseSource }, set: { model.setPoseSource($0) })) {
                     Text("iPhone").tag(AppModel.PoseSource.iPhone)
                     Text("Mac Camera (Experimental)").tag(AppModel.PoseSource.camera)
+                    if AppModel.airpodsSupported {
+                        Text("AirPods (Experimental)").tag(AppModel.PoseSource.airpods)
+                    }
                 } label: {
                     Text("Source")
-                    Text(model.poseSource == .camera
-                         ? "Experimental: not yet tested in games. iPhone gives smoother, faster tracking."
-                         : "Face ID camera, most precise")
+                    Text(sourceDetail)
                 }
                 if model.poseSource == .camera {
                     Picker("Camera", selection: Binding(get: { model.cameraID ?? model.cameras.first?.id ?? "" },
@@ -179,6 +180,21 @@ struct OverviewPane: View {
                                        : model.cameraFaceVisible ? "Visible" : "Not found")
                         if let fps = model.cameraFPS, !model.cameraPaused {
                             LabeledContent("Frame rate", value: "\(fps) fps")
+                        }
+                    }
+                }
+                if model.poseSource == .airpods {
+                    if let error = model.airpodsError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
+                    } else {
+                        LabeledContent("Headphones", value: model.airpodsConnected ? "Connected" : "Not connected")
+                        if model.airpodsConnected, let rate = model.airpodsRate {
+                            LabeledContent("Update rate", value: "\(rate) Hz")
+                        }
+                        if !model.airpodsConnected {
+                            Text("Connect AirPods Pro, AirPods (3rd generation or later), AirPods Max or Beats with head tracking, wear them, and make them the Mac's sound output: they only send motion while they play audio for this Mac.")
+                                .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -268,9 +284,21 @@ struct OverviewPane: View {
         }
     }
 
+    // One Text: a `switch` in the picker label breaks the Form row layout.
+    private var sourceDetail: String {
+        switch model.poseSource {
+        case .iPhone: return "Face ID camera, most precise"
+        case .camera: return "Experimental: not yet tested in games. iPhone gives smoother, faster tracking."
+        case .airpods: return "Experimental: not yet tested in games. Head turn and tilt only, no lean or zoom."
+        }
+    }
+
     private var subtitle: String {
         var parts: [String] = []
-        if let sender = model.status?.sender { parts.append("iPhone \(sender)") }
+        if let sender = model.status?.sender {
+            // Camera and AirPods send from this Mac: the address says nothing.
+            parts.append(model.poseSource == .iPhone ? "iPhone \(sender)" : model.poseSourceName)
+        }
         parts.append(model.networkSummary)
         return parts.joined(separator: " · ")
     }

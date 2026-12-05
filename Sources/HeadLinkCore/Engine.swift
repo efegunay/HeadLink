@@ -89,7 +89,7 @@ public final class Engine {
         interpX = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         interpY = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         limiter = SpeedLimiter(maxSpeed: settings.maxSpeed)
-        playout = PlayoutEstimator(initial: settings.playoutDelay)
+        playout = PlayoutEstimator(initial: settings.playoutDelay, maxDelay: settings.maxPlayoutDelay)
         interpX.predictTime = settings.predictTime
         interpY.predictTime = settings.predictTime
     }
@@ -282,7 +282,7 @@ public final class Engine {
             return lastPacketTime.map { now - $0 }
         }()
         // Backward = the sender's clock restarted: restart filters and clock offset as well.
-        let isGap = (gapLength ?? 0) > 0.1 || (gapLength ?? 0) < 0
+        let isGap = (gapLength ?? 0) > settings.gapThreshold || (gapLength ?? 0) < 0
         if isGap, let gapLength {
             yawFilter.reset()
             pitchFilter.reset()

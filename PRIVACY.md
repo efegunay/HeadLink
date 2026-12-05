@@ -8,6 +8,9 @@ HeadLink does not collect, store or share any personal data.
 - **Mac camera (optional, experimental).** If you choose the Mac Camera source, the Mac app reads the camera
   and Apple's Vision framework finds your face on the Mac. Frames are processed in memory and
   never stored or sent anywhere; only the resulting head angles go to HeadLink's own service.
+- **Headphone motion (optional, experimental).** If you choose the AirPods source, the Mac app reads
+  the head motion sensors of your headphones through Apple's Core Motion. The head angles are used on
+  the Mac only and never stored or sent anywhere except to HeadLink's own service on the same Mac.
 - **Local network.** Those numbers go directly to your own Mac on your local network. Nothing is
   sent to the internet, to the developer, or to any third party.
 - **Pairing.** The pairing key you scan from your Mac is stored only on your iPhone and your Mac,

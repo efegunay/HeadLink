@@ -1,7 +1,6 @@
 import AVFoundation
 import CoreMedia
 import HeadLinkCore
-import Network
 import Vision
 
 /// "No iPhone" head tracking: reads a Mac camera (built-in, USB or Continuity Camera), gets the
@@ -23,9 +22,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         r.revision = VNDetectFaceRectanglesRequestRevision3 // continuous yaw/pitch/roll
         return r
     }()
-    private var connection: NWConnection?
-    private var signer: Pairing?
-    private var lastSequence: UInt64 = 0
+    private let sender = PoseSender()
     private var horizontalFOV = 70.0
     // Status, throttled to 10 Hz (videoQueue).
     private var lastStatus = 0.0
@@ -65,8 +62,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             self.session.stopRunning()
             self.session.inputs.forEach(self.session.removeInput)
             self.session.outputs.forEach(self.session.removeOutput)
-            self.connection?.cancel()
-            self.connection = nil
+            self.sender.close()
             self.lastVisible = nil
         }
     }
@@ -104,11 +100,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         session.addOutput(output)
         session.commitConfiguration()
 
-        signer = pairing
-        connection?.cancel()
-        let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
-        c.start(queue: videoQueue)
-        connection = c
+        sender.open(pairing: pairing, port: port, queue: videoQueue)
         rateStart = ProcessInfo.processInfo.systemUptime
         frames = 0
         session.startRunning()
@@ -171,21 +163,12 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 x: face.boundingBox.minX, y: face.boundingBox.minY,
                 width: face.boundingBox.width, height: face.boundingBox.height)
             if let pose = CameraPose.pose(measurement, horizontalFOV: horizontalFOV) {
-                send(CameraPose.payload(pose, captureTime: capture.isFinite ? capture : 0))
+                sender.send(CameraPose.payload(pose, captureTime: capture.isFinite ? capture : 0))
                 visible = true
             }
         }
         // Face lost: send nothing, the daemon keeps the last camera position (as with the phone).
         report(visible: visible)
-    }
-
-    private func send(_ payload: Data) {
-        var packet = payload
-        if let signer {
-            lastSequence = max(lastSequence + 1, UInt64(Date().timeIntervalSince1970 * 1_000_000))
-            packet = signer.sign(payload, sequence: lastSequence)
-        }
-        connection?.send(content: packet, completion: .idempotent)
     }
 
     private func report(visible: Bool) {

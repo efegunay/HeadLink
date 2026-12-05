@@ -41,6 +41,9 @@ public struct Settings: Codable, Sendable {
     /// After a tracking gap (no packets > 0.1 s, e.g. face lost) the filters restart
     /// and the camera glides to the new pose over this many seconds instead of jumping.
     public var gapGlide: Double = 0.25
+    /// Samples further apart than this (s, sender clock) count as a tracking gap. Headphones
+    /// drop a few samples now and then (~130 ms holes over Bluetooth) without losing the head.
+    public var gapThreshold: Double = 0.1
     /// Minimum time (s) to reach each new target. Longer than the packet interval
     /// (~0.017) = smoother output, at the cost of about that much latency.
     public var outputSpan: Double = 0.017
@@ -52,6 +55,9 @@ public struct Settings: Codable, Sendable {
     /// Size the jitter buffer from measured network jitter (see `PlayoutEstimator`);
     /// `playoutDelay` is then only the starting value. false = always use `playoutDelay`.
     public var autoPlayout: Bool = true
+    /// Upper limit of the automatic buffer (s). Above it, late packets are bridged by
+    /// `predictTime` instead of waiting for them.
+    public var maxPlayoutDelay: Double = 0.12
     /// Late-packet prediction time constant (s); 0 = off. See `Interpolator.predictTime`.
     public var predictTime: Double = 0.03
     /// Speed-dependent prediction (s): up to this much lead on fast head turns, none when
@@ -158,7 +164,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, autoPlayout, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, gapThreshold, outputSpan, outputSpring, playoutDelay, autoPlayout, maxPlayoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -173,10 +179,12 @@ public struct Settings: Codable, Sendable {
         filterBeta = try c.decodeIfPresent(Double.self, forKey: .filterBeta) ?? d.filterBeta
         outputHz = try c.decodeIfPresent(Double.self, forKey: .outputHz) ?? d.outputHz
         gapGlide = try c.decodeIfPresent(Double.self, forKey: .gapGlide) ?? d.gapGlide
+        gapThreshold = try c.decodeIfPresent(Double.self, forKey: .gapThreshold) ?? d.gapThreshold
         outputSpan = try c.decodeIfPresent(Double.self, forKey: .outputSpan) ?? d.outputSpan
         outputSpring = try c.decodeIfPresent(Double.self, forKey: .outputSpring) ?? d.outputSpring
         playoutDelay = try c.decodeIfPresent(Double.self, forKey: .playoutDelay) ?? d.playoutDelay
         autoPlayout = try c.decodeIfPresent(Bool.self, forKey: .autoPlayout) ?? d.autoPlayout
+        maxPlayoutDelay = try c.decodeIfPresent(Double.self, forKey: .maxPlayoutDelay) ?? d.maxPlayoutDelay
         predictTime = try c.decodeIfPresent(Double.self, forKey: .predictTime) ?? d.predictTime
         leadTime = try c.decodeIfPresent(Double.self, forKey: .leadTime) ?? d.leadTime
         maxSpeed = try c.decodeIfPresent(Double.self, forKey: .maxSpeed) ?? d.maxSpeed

@@ -10,9 +10,10 @@ struct TuningView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Editing", value: model.poseSource == .camera ? "Mac Camera settings (experimental)" : "iPhone settings")
+                LabeledContent("Editing", value: "\(model.poseSourceName) settings"
+                               + (model.poseSource == .iPhone ? "" : " (experimental)"))
             } footer: {
-                Text("Each profile keeps separate settings for the iPhone and the Mac camera; switch the source in Overview.")
+                Text("Each profile keeps separate settings for the iPhone, the Mac camera and AirPods; switch the source in Overview.")
             }
 
             Section {
@@ -49,7 +50,7 @@ struct TuningView: View {
                         .disabled(tuning == model.tuningAtOpen)
                 }
             } footer: {
-                Text("Editing the \(model.poseSource == .camera ? "Mac Camera" : "iPhone") settings of the \(model.selectedProfile ?? "") profile. Changes apply right away.")
+                Text("Editing the \(model.poseSourceName) settings of the \(model.selectedProfile ?? "") profile. Changes apply right away.")
             }
         }
         .formStyle(.grouped)
