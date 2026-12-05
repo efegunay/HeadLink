@@ -8,7 +8,7 @@ works with any game where the mouse turns the camera.
 
 ## What you need
 
-- A Mac with macOS 13 (Ventura) or newer
+- A Mac with macOS 13 (Ventura) or newer (macOS 14 for the AirPods source)
 - An iPhone with Face ID (iPhone X or newer)
 - Both on the same Wi-Fi
 - About 10 minutes
@@ -69,6 +69,25 @@ sensor, so the view shakes more (each profile keeps separate, steadier settings 
 raise **Smoothing** in Tuning if needed), it needs your face well lit from
 the front, and big head turns can take your face out of the picture. Frames are processed on your
 Mac and never stored or sent.
+
+### No camera? Try AirPods (experimental)
+
+> **Experimental.** The AirPods source has not been tested in games yet; settings and behavior may
+> change. Needs macOS 14 (Sonoma) or newer.
+
+AirPods Pro, AirPods (3rd generation or later), AirPods Max and Beats headphones with head
+tracking have motion sensors that follow your head. In **HeadLink… › Overview**, set **Source** to
+**AirPods**, connect and wear them, and allow motion access when macOS asks (System Settings ›
+Privacy & Security › Motion & Fitness). The AirPods must be the Mac's sound output (Control Center ›
+Sound): they only send motion while they are. No camera, light or pairing is needed.
+
+They report head turn and tilt only (no lean, so no zoom), up to 50 times per second; HeadLink
+smooths that into even camera motion. The turn direction slowly drifts over time and resets when
+the headphones reconnect, so press **⌃⌥C** to recenter whenever straight ahead is off. Motion data
+is processed on your Mac and never stored or sent.
+
+The AirPods idea came from [trackir-macos](https://github.com/dmucli/trackir-macos) by dmucli,
+thanks!
 
 ---
 
@@ -198,6 +217,7 @@ the default; `headlink dump-config` prints every setting with its default value.
 | `targetBundleID` | Only move the mouse while this app is frontmost |
 | `allowedSender` | Optional: accept poses only from this IP |
 | `camera` | Settings used instead when the source is the Mac camera, e.g. `"camera": {"filterMinCutoff": 0.3, "yaw": {"deadzone": 0.5}}`. Overrides only the keys it lists (axes key by key). Without it the camera gets a steadier filter and a little more dead zone and smoothing. Tuning edits this section while the source is Mac Camera |
+| `airpods` | Same as `camera`, for the AirPods source. Without it AirPods use the iPhone settings, plus `"gapThreshold": 0.35` (AirPods skip a few samples now and then; shorter holes are not treated as lost tracking), `"maxPlayoutDelay": 0.06` and `"predictTime": 0.06` (Bluetooth stalls are bridged by prediction instead of a long buffer) |
 
 Use `headlink buttons` to find your joystick's button numbers.
 

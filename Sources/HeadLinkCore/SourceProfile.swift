@@ -1,19 +1,51 @@
 import Foundation
 
-/// Per-source settings inside one game profile. The top-level keys are for the iPhone; an
-/// optional "camera" object overrides any of them when the Mac camera is the source (its
-/// head angles are ~2.5× noisier than Face ID). Axis objects ("yaw", "pitch", "zoom") merge
-/// key by key, so `"camera": {"yaw": {"deadzone": 0.8}}` keeps the profile's yaw gain.
-public enum SourceProfile {
-    public static let cameraKey = "camera"
+/// Where head poses come from.
+public enum PoseSourceKind: String, CaseIterable, Sendable {
+    case iPhone = "iphone"
+    /// Mac camera + Apple Vision (experimental).
+    case camera
+    /// Headphone motion sensors, e.g. AirPods (experimental, macOS 14+).
+    case airpods
 
-    /// The profile JSON the daemon should run: top-level keys, plus the camera section
-    /// (or `cameraDefaults` if the profile has none) when `camera` is true.
-    public static func effective(_ json: Data, camera: Bool) throws -> Data {
+    /// Profile key of this source's settings section; nil = the top-level keys.
+    public var sectionKey: String? { self == .iPhone ? nil : rawValue }
+}
+
+/// Per-source settings inside one game profile. The top-level keys are for the iPhone; an
+/// optional "camera" or "airpods" object overrides any of them when that source is used (the
+/// camera's head angles are ~2.5× noisier than Face ID). Axis objects ("yaw", "pitch", "zoom")
+/// merge key by key, so `"camera": {"yaw": {"deadzone": 0.8}}` keeps the profile's yaw gain.
+public enum SourceProfile {
+    public static let cameraKey = PoseSourceKind.camera.rawValue
+    public static let airpodsKey = PoseSourceKind.airpods.rawValue
+
+    /// The profile JSON the daemon should run: top-level keys, plus the source's section (or
+    /// `defaults` if the profile has none). Source sections are never passed on.
+    public static func effective(_ json: Data, source: PoseSourceKind) throws -> Data {
         var root = try object(json)
-        let section = root.removeValue(forKey: cameraKey) as? [String: Any]
-        if camera { root = merge(root, section ?? cameraDefaults(root)) }
+        var sections: [String: [String: Any]] = [:]
+        for kind in PoseSourceKind.allCases {
+            if let key = kind.sectionKey, let value = root.removeValue(forKey: key) {
+                sections[key] = value as? [String: Any]
+            }
+        }
+        if let key = source.sectionKey { root = merge(root, sections[key] ?? defaults(for: source, root)) }
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// Starting settings of a source that has no section in the profile.
+    public static func defaults(for source: PoseSourceKind, _ root: [String: Any]) -> [String: Any] {
+        switch source {
+        case .iPhone: return [:]
+        case .camera: return cameraDefaults(root)
+        // Gyro-based attitude is smooth (no image noise), so the iPhone tuning fits. AirPods
+        // (measured 2026-12-05) sample at 50 Hz but drop ~130 ms now and then; that is not
+        // a lost head, so do not restart the filters for it. Bluetooth also stalls ~100 ms
+        // about once a second; waiting that out costs 100 ms of lag. A 60 ms buffer cap plus
+        // late-packet prediction kept the same smoothness in replays at ~35 ms less lag.
+        case .airpods: return ["gapThreshold": 0.35, "maxPlayoutDelay": 0.06, "predictTime": 0.06]
+        }
     }
 
     /// Starting camera settings for a profile tuned on the iPhone: steadier filter, a little
@@ -73,17 +105,17 @@ public struct Tuning: Equatable, Sendable {
     }
 
     /// Writes these values into a profile's JSON, keeping every other key as it was.
-    /// - Parameter camera: write into the "camera" section (created from `cameraDefaults`
-    ///   if missing) instead of the top-level (iPhone) keys.
-    public static func apply(_ tuning: Tuning, to json: Data, fallback: Settings, camera: Bool = false) throws -> Data {
+    /// - Parameter source: write into that source's section (created from
+    ///   `SourceProfile.defaults` if missing); the iPhone uses the top-level keys.
+    public static func apply(_ tuning: Tuning, to json: Data, fallback: Settings,
+                             source: PoseSourceKind = .iPhone) throws -> Data {
         var root = try SourceProfile.object(json)
-        var target = camera
-            ? (root[SourceProfile.cameraKey] as? [String: Any] ?? SourceProfile.cameraDefaults(root))
-            : root
+        let sectionKey = source.sectionKey
+        var target = sectionKey.map { root[$0] as? [String: Any] ?? SourceProfile.defaults(for: source, root) } ?? root
         func axis(_ key: String, _ current: Settings.Axis, gain: Double) throws -> [String: Any] {
-            // A camera section stores only its overrides; the iPhone section needs a full axis.
+            // A source section stores only its overrides; the iPhone section needs a full axis.
             var dict = try target[key] as? [String: Any]
-                ?? (camera ? [:] : JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
+                ?? (sectionKey != nil ? [:] : JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
                 ?? [:]
             dict["gain"] = SourceProfile.round(gain, 1)
             dict["deadzone"] = SourceProfile.round(tuning.deadzone, 2)
@@ -93,7 +125,7 @@ public struct Tuning: Equatable, Sendable {
         }
         target["yaw"] = try axis("yaw", fallback.yaw, gain: tuning.yawGain)
         target["pitch"] = try axis("pitch", fallback.pitch, gain: tuning.pitchGain)
-        if camera { root[SourceProfile.cameraKey] = target } else { root = target }
+        if let sectionKey { root[sectionKey] = target } else { root = target }
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
 }

@@ -18,9 +18,9 @@ final class AppModel: ObservableObject {
     /// Newer release on GitHub than this app (checked at launch and once a day), or nil.
     @Published private(set) var availableUpdate: UpdateCheck.Release?
 
-    /// Where head poses come from: the iPhone app (default) or a Mac camera.
-    enum PoseSource: String, CaseIterable { case iPhone = "iphone", camera }
-    @Published private(set) var poseSource = PoseSource(rawValue: UserDefaults.standard.string(forKey: "poseSource") ?? "") ?? .iPhone
+    /// Where head poses come from: the iPhone app (default), a Mac camera or AirPods.
+    typealias PoseSource = PoseSourceKind
+    @Published private(set) var poseSource = AppModel.savedPoseSource()
     @Published private(set) var cameraID = UserDefaults.standard.string(forKey: "cameraID")
     @Published private(set) var cameras: [CameraSource.Camera] = []
     /// Camera source state: face seen in the last frames, measured frame rate, start error.
@@ -30,6 +30,23 @@ final class AppModel: ObservableObject {
     /// Camera off while tracking is paused (no green light while it is not needed).
     @Published private(set) var cameraPaused = false
     private let camera = CameraSource()
+    /// AirPods source state: headphones connected, samples per second, start/permission error.
+    @Published private(set) var airpodsConnected = false
+    @Published private(set) var airpodsRate: Int?
+    @Published private(set) var airpodsError: String?
+    /// `AirPodsSource` (macOS 14+), created on first use.
+    private var airpods: AnyObject?
+
+    /// Headphone motion needs macOS 14.
+    static var airpodsSupported: Bool {
+        if #available(macOS 14.0, *) { return true }
+        return false
+    }
+
+    private static func savedPoseSource() -> PoseSource {
+        let saved = PoseSource(rawValue: UserDefaults.standard.string(forKey: "poseSource") ?? "") ?? .iPhone
+        return saved == .airpods && !airpodsSupported ? .iPhone : saved
+    }
     private var updateTask: Task<Void, Never>?
 
     static let profilesDirectory = FileManager.default
@@ -146,6 +163,7 @@ final class AppModel: ObservableObject {
             if let fps { self?.cameraFPS = fps }
         }
         if poseSource == .camera { startCamera() } // stops again at the first poll if paused
+        if poseSource == .airpods { startAirPods() }
 
         updateTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -169,12 +187,39 @@ final class AppModel: ObservableObject {
         poseSource = source
         UserDefaults.standard.set(source.rawValue, forKey: "poseSource")
         cameraPaused = false
-        loadSelectedProfile() // the profile's camera or iPhone settings
+        loadSelectedProfile() // the profile's settings for this source
         if source == .camera {
             if status?.paused == true { cameraPaused = true } else { startCamera() }
         } else {
             stopCamera()
         }
+        if source == .airpods { startAirPods() } else { stopAirPods() }
+    }
+
+    /// Keeps running while paused: no indicator light to switch off, and a restart would
+    /// reset the headphones' heading reference.
+    private func startAirPods() {
+        guard #available(macOS 14.0, *) else { return }
+        let source = airpods as? AirPodsSource ?? AirPodsSource()
+        if airpods == nil {
+            source.onStatus = { [weak self] connected, rate, error in
+                guard let self, self.poseSource == .airpods else { return }
+                self.airpodsConnected = connected
+                if let rate { self.airpodsRate = rate }
+                self.airpodsError = error
+            }
+            airpods = source
+        }
+        airpodsConnected = false
+        airpodsRate = nil
+        airpodsError = source.start(pairing: pairing)
+    }
+
+    private func stopAirPods() {
+        if #available(macOS 14.0, *) { (airpods as? AirPodsSource)?.stop() }
+        airpodsConnected = false
+        airpodsRate = nil
+        airpodsError = nil
     }
 
     func setCamera(_ id: String) {
@@ -206,8 +251,21 @@ final class AppModel: ObservableObject {
         cameraError = nil
     }
 
+    var poseSourceName: String {
+        switch poseSource {
+        case .iPhone: return "iPhone"
+        case .camera: return "Mac Camera"
+        case .airpods: return "AirPods"
+        }
+    }
+
     /// Menu line, e.g. "Mac camera · face visible · 30 fps".
     var sourceSummary: String? {
+        if poseSource == .airpods {
+            if let airpodsError { return "AirPods: \(airpodsError)" }
+            guard airpodsConnected else { return "AirPods · not connected" }
+            return "AirPods · connected" + (airpodsRate.map { " · \($0) Hz" } ?? "")
+        }
         guard poseSource == .camera else { return nil }
         if cameraPaused { return "Mac camera · off while paused" }
         if let cameraError { return "Mac camera: \(cameraError)" }
@@ -280,7 +338,7 @@ final class AppModel: ObservableObject {
         guard let name = selectedProfile, new != tuning else { return }
         let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
         do {
-            let data = try Tuning.apply(new, to: Data(contentsOf: url), fallback: settings, camera: poseSource == .camera)
+            let data = try Tuning.apply(new, to: Data(contentsOf: url), fallback: settings, source: poseSource)
             try data.write(to: url, options: .atomic)
             loadSelectedProfile()
         } catch {
@@ -320,6 +378,7 @@ final class AppModel: ObservableObject {
         pairing = new
         send(.pair(key: new?.base64))
         if poseSource == .camera, !cameraPaused { startCamera() } // sign with the new key
+        if poseSource == .airpods { startAirPods() }
     }
 
     /// The daemon restarted, or its key differs (e.g. after a reinstall): hand it ours.
@@ -341,7 +400,11 @@ final class AppModel: ObservableObject {
         if status.suspended { return "Mouse in use" }
         if status.precise { return "Precision mode" }
         if status.receiving { return "Tracking" }
-        return poseSource == .camera ? "No data from camera" : "No data from iPhone"
+        switch poseSource {
+        case .iPhone: return "No data from iPhone"
+        case .camera: return "No data from camera"
+        case .airpods: return "No data from AirPods"
+        }
     }
 
     /// Shown in the menu while a profile wants `mouseSuspend` but the mice cannot be read.
@@ -574,7 +637,7 @@ final class AppModel: ObservableObject {
         let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
         do {
             let file = try Data(contentsOf: url)
-            let json = String(decoding: try SourceProfile.effective(file, camera: poseSource == .camera), as: UTF8.self)
+            let json = String(decoding: try SourceProfile.effective(file, source: poseSource), as: UTF8.self)
             settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
             selectedProfile = name
             message = nil

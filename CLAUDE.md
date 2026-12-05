@@ -265,6 +265,23 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
      devre dışı. Kod, Gaze Test (Space/D/A/Q), analiz scriptleri ve iPhone göz verisi duruyor — daha iyi sensör/yöntem
      (ör. ham ön kamera görüntüsünden göz bebeği modeli, Tobii) gelirse altyapı hazır. Mac kamerası: kapak kapalı +
      sadece RGB, ARKit yok → alternatif değil.
+6. [~] **AirPods kaynağı (2026-12-05, deneysel, macOS 14+):** menü uygulaması `AirPodsSource` (CMHeadphoneMotionManager,
+   sadece dönüş; ölçüm: sensör 50 Hz, ara sıra ~130 ms delik, Bluetooth varışı yığın halinde, p95 ~97 ms) → imzalı poz paketi 127.0.0.1:4242 (`PoseSender`, kamera ile ortak). Çekirdek `HeadphonePose`:
+   yaw ilk örneğe göre göreli + ±180 sarma, işaretler iPhone ile aynı (sola = eksi, yukarı = artı pitch; pitch işareti
+   gerçek AirPods ile doğrulanmadı → ters ise `invert`); iki örnek arası >1500°/s yaw sıçraması = referans sıfırlama
+   (Spatial Audio açılınca olduğu bildiriliyor) → görüş kıpırdamaz. Çekim zamanı = `motion.timestamp` (mach uptime).
+   Bağlantı kopunca referans sıfırlanır; duraklatmada durdurulmaz (referans korunur). Profilde isteğe bağlı `airpods`
+   bölümü (`PoseSourceKind`, `SourceProfile.effective(_:source:)`); yoksa iPhone ayarları + `gapThreshold` 0.35
+   (yeni ayar, varsayılan 0.1: deliklerde filtre reset + glide titretiyordu — log'da 1-3 s'de bir "tracking gap 120-220 ms").
+   Bluetooth bazen ~1 s'de bir ~100 ms takılıp 5 paketi yığın halinde getiriyor (bazen hiç yok: p95 22 ms) → otomatik tampon
+   p95'e göre 100-120 ms'ye çıkıyordu. Yeni `maxPlayoutDelay` (varsayılan 0.12). Replay (air1 hareketi + takılmalı varış
+   deseni, ripple / gecikme): otomatik 0.13 / ~100 ms; **tavan 60 + predictTime 60: 0.13 / ~67 ms (AirPods varsayılanı)**;
+   tavan 50: 0.13 / 58 ms; tavan 60 + tahmin 30: ripple tutarsız (0.125-0.165). İyi Bluetooth'ta hepsi ~33 ms.
+   Replay gürültüsü büyük (aynı ideal koşu 0.12-0.16). Info.plist `NSMotionUsageDescription`
+   (hardened runtime için ek entitlement gerekmiyor). Fikir: dmucli/trackir-macos (MIT) — README'de teşekkür; kod bizim.
+   Oyunda test edilmedi. trackir-macos sonradan okundu (kod alınmadı): AirPods 3'te pitch + = yukarı doğrulanmış (bizimle aynı);
+   AirPods sadece Mac'in ses çıkışıyken hareket gönderiyor (UI/README'de yazıyor); izin paneli "Motion & Fitness".
+   Onların ek fikirleri (AirTracker'dan): isteğe bağlı yavaş yaw kayma düzeltmesi (≤ N°/s merkeze çekme) — eklenmedi.
 4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
 
 ## Amaç

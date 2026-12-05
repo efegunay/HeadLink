@@ -44,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>HeadLinkUpdateRepo</key><string>${HEADLINK_UPDATE_REPO:-efegunay/HeadLink}</string>
     <key>NSCameraUsageDescription</key><string>HeadLink can track your head with this camera instead of an iPhone. Frames are processed on this Mac and never stored or sent.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+    <key>NSMotionUsageDescription</key><string>HeadLink can track your head with the motion sensors of your AirPods instead of an iPhone. Motion data is processed on this Mac and never stored or sent.</string>
     $ICON_KEY
 </dict>
 </plist>
