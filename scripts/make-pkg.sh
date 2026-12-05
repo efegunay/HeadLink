@@ -105,6 +105,7 @@ cat > "$STAGE/Distribution.xml" <<EOF
     <pkg-ref id="com.headlink.pkg" version="$VERSION">HeadLink-component.pkg</pkg-ref>
 </installer-gui-script>
 EOF
+mkdir -p "$OUT"
 PKG="$OUT/HeadLink-$VERSION.pkg"
 SIGN_PKG=()
 [[ -n "$INST_ID" ]] && SIGN_PKG=(--sign "$INST_ID")
