@@ -1,0 +1,52 @@
+{
+  "filterBeta": 0.05,
+  "filterMinCutoff": 0.3,
+  "gapGlide": 0.25,
+  "gazeCountsPerScreen": 450,
+  "leadTime": 0,
+  "outputHz": 250,
+  "outputSpan": 0.017,
+  "outputSpring": 0.04,
+  "pauseButton": {
+    "button": 4,
+    "device": "T.Flight"
+  },
+  "pitch": {
+    "deadzone": 0.3,
+    "exponent": 1.6,
+    "gain": 22,
+    "hysteresis": 0,
+    "invert": false,
+    "precisionFactor": 0.35,
+    "range": 20,
+    "smoothing": 0.6
+  },
+  "playoutDelay": 0.03,
+  "port": 4242,
+  "precisionButton": {
+    "button": 6,
+    "device": "T.Flight"
+  },
+  "precisionFactor": 0.25,
+  "precisionMaxSpeed": 200,
+  "precisionMode": "scale",
+  "precisionRange": 6,
+  "precisionSmoothingScale": 0.5,
+  "predictTime": 0.03,
+  "recenterButton": {
+    "button": 3,
+    "device": "T.Flight"
+  },
+  "releaseDecay": 0.8,
+  "smoothingTime": 2.0,
+  "yaw": {
+    "deadzone": 0.3,
+    "exponent": 1.6,
+    "gain": 22,
+    "hysteresis": 0,
+    "invert": false,
+    "limit": 650,
+    "range": 30,
+    "smoothing": 0.6
+  }
+}

@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+DerivedData/
+iOS/build/
+xcuserdata/
+.DS_Store
+# diagnostic dumps
+trace*.txt
+daemon-sample*.txt
+__pycache__/
+build/

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Installer package: stop a running HeadLink before its files are replaced.
+launchctl bootout system/com.headlink.daemon 2>/dev/null || true
+pkill -x HeadLink 2>/dev/null || true
+exit 0
