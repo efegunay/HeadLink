@@ -1,6 +1,7 @@
 .build/
 .swiftpm/
 DerivedData/
+iOS/build/
 xcuserdata/
 .DS_Store
 # diagnostic dumps
