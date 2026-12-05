@@ -122,7 +122,7 @@ scripts/bundle-app.sh "$BIN/HeadLinkMenu" "$APP"
 # A real signing identity keeps macOS privacy grants (Input Monitoring for mouseSuspend) across
 # reinstalls; ad-hoc signatures change with every build and lose them.
 IDENTITY="${HEADLINK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
-codesign --force --sign "${IDENTITY:--}" "$APP"
+codesign --force --entitlements scripts/HeadLink.entitlements --sign "${IDENTITY:--}" "$APP"
 open "$APP"
 
 echo

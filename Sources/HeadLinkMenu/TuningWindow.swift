@@ -2,49 +2,6 @@ import AppKit
 import HeadLinkCore
 import SwiftUI
 
-/// The personal-taste part of a profile, edited with sliders ("Tune Profile…").
-/// Network timing is not here: the daemon sizes the jitter buffer itself (`autoPlayout`).
-struct Tuning: Equatable {
-    var yawGain: Double
-    var pitchGain: Double
-    var deadzone: Double
-    var exponent: Double
-    var smoothing: Double
-
-    init(settings: HeadLinkCore.Settings) {
-        yawGain = settings.yaw.gain
-        pitchGain = settings.pitch.gain
-        deadzone = settings.yaw.deadzone
-        exponent = settings.yaw.exponent
-        smoothing = settings.yaw.smoothing ?? 0
-    }
-
-    /// Writes these values into a profile's JSON, keeping every other key as it was.
-    static func apply(_ tuning: Tuning, to json: Data, fallback: HeadLinkCore.Settings) throws -> Data {
-        guard var root = try JSONSerialization.jsonObject(with: json) as? [String: Any] else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        func axis(_ key: String, _ current: HeadLinkCore.Settings.Axis, gain: Double) throws -> [String: Any] {
-            var dict = try root[key] as? [String: Any]
-                ?? (JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
-                ?? [:]
-            dict["gain"] = rounded(gain, 1)
-            dict["deadzone"] = rounded(tuning.deadzone, 2)
-            dict["exponent"] = rounded(tuning.exponent, 2)
-            dict["smoothing"] = rounded(tuning.smoothing, 2)
-            return dict
-        }
-        root["yaw"] = try axis("yaw", fallback.yaw, gain: tuning.yawGain)
-        root["pitch"] = try axis("pitch", fallback.pitch, gain: tuning.pitchGain)
-        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-    }
-
-    private static func rounded(_ value: Double, _ digits: Int) -> Double {
-        let scale = pow(10, Double(digits))
-        return (value * scale).rounded() / scale
-    }
-}
-
 /// "Tuning" pane: the feel of the current profile, in the System Settings form style.
 struct TuningView: View {
     @ObservedObject var model: AppModel
@@ -52,6 +9,12 @@ struct TuningView: View {
 
     var body: some View {
         Form {
+            Section {
+                LabeledContent("Editing", value: model.poseSource == .camera ? "Mac Camera settings (experimental)" : "iPhone settings")
+            } footer: {
+                Text("Each profile keeps separate settings for the iPhone and the Mac camera; switch the source in Overview.")
+            }
+
             Section {
                 sliderRow("Left / right", detail: "Camera movement per degree of head turn",
                           value: $tuning.yawGain, range: 5...80, format: "%.0f")
@@ -86,7 +49,7 @@ struct TuningView: View {
                         .disabled(tuning == model.tuningAtOpen)
                 }
             } footer: {
-                Text("Changes are saved to the \(model.selectedProfile ?? "") profile and apply right away.")
+                Text("Editing the \(model.poseSource == .camera ? "Mac Camera" : "iPhone") settings of the \(model.selectedProfile ?? "") profile. Changes apply right away.")
             }
         }
         .formStyle(.grouped)

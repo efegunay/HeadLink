@@ -89,7 +89,8 @@ struct MainView: View {
             OverviewPane(model: model)
         case .tuning:
             TuningView(model: model, tuning: model.tuning)
-                .id(model.selectedProfile)
+                // New sliders for another profile or the other source's settings.
+                .id("\(model.selectedProfile ?? "")|\(model.poseSource.rawValue)")
                 .onAppear { model.beginTuning() }
         case .iPhone:
             PairingView(model: model)
@@ -152,6 +153,37 @@ struct OverviewPane: View {
                         Text("You have \(AppModel.appVersion)")
                     }
                 }
+            }
+
+            Section {
+                Picker(selection: Binding(get: { model.poseSource }, set: { model.setPoseSource($0) })) {
+                    Text("iPhone").tag(AppModel.PoseSource.iPhone)
+                    Text("Mac Camera (Experimental)").tag(AppModel.PoseSource.camera)
+                } label: {
+                    Text("Source")
+                    Text(model.poseSource == .camera
+                         ? "Experimental: not yet tested in games. iPhone gives smoother, faster tracking."
+                         : "Face ID camera, most precise")
+                }
+                if model.poseSource == .camera {
+                    Picker("Camera", selection: Binding(get: { model.cameraID ?? model.cameras.first?.id ?? "" },
+                                                        set: { model.setCamera($0) })) {
+                        ForEach(model.cameras) { Text($0.name).tag($0.id) }
+                    }
+                    .onAppear { model.refreshCameras() }
+                    if let error = model.cameraError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
+                    } else {
+                        LabeledContent("Face", value: model.cameraPaused ? "Paused (camera off)"
+                                       : model.cameraFaceVisible ? "Visible" : "Not found")
+                        if let fps = model.cameraFPS, !model.cameraPaused {
+                            LabeledContent("Frame rate", value: "\(fps) fps")
+                        }
+                    }
+                }
+            } header: {
+                Text("Head Tracking")
             }
 
             Section {

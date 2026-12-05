@@ -91,7 +91,8 @@ public final class UDPReceiver {
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return }
             let host = Self.host(of: connection.endpoint)
-            if let allowed = self.allowedSender, !allowed.isEmpty, host != allowed {
+            // Loopback is this Mac (the menu app's camera source), always allowed.
+            if let allowed = self.allowedSender, !allowed.isEmpty, host != allowed, !Self.isLoopback(host) {
                 self.reject(connection, "rejected sender \(host) (allowedSender is \(allowed))")
                 return
             }
@@ -134,6 +135,11 @@ public final class UDPReceiver {
         guard now - lastRejectLog >= 5 else { return }
         lastRejectLog = now
         onState?(message)
+    }
+
+    static func isLoopback(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h == "::1" || h.hasPrefix("127.") || h.hasPrefix("::ffff:127.")
     }
 
     /// Loopback, private (RFC 1918), link-local and IPv6 unique-local addresses: the phone is

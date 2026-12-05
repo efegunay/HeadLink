@@ -53,7 +53,8 @@ xattr -cr "$ROOT"   # iCloud/Finder xattrs (FinderInfo, fileprovider) make codes
 TIMESTAMP=(--timestamp)
 [[ "$APP_ID" == "-" ]] && TIMESTAMP=()
 codesign --force --options runtime $TIMESTAMP --sign "$APP_ID" "$ROOT/Library/Application Support/HeadLink/headlink"
-codesign --force --options runtime $TIMESTAMP --sign "$APP_ID" "$ROOT/Applications/HeadLink.app"
+codesign --force --options runtime $TIMESTAMP --entitlements scripts/HeadLink.entitlements \
+    --sign "$APP_ID" "$ROOT/Applications/HeadLink.app"
 codesign --verify --strict "$ROOT/Applications/HeadLink.app"
 
 echo "==> HeadLink component package"

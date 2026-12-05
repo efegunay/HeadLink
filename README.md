@@ -53,6 +53,23 @@ You only do this once.
 Too fast or too slow? Open **HeadLink… › Tuning** and move the sliders while you play.
 The changes apply immediately.
 
+### No iPhone? Try the Mac camera (experimental)
+
+> **Experimental.** The Mac camera source is still in development and has not been tested in
+> games yet; settings and behavior may change. In our measurements it shakes more than the
+> iPhone (about 0.75° vs 0.3° at rest) and lags more (about 90 ms from camera to Mac). The
+> iPhone is recommended.
+
+In **HeadLink… › Overview**, set **Source** to **Mac Camera** and pick a camera: the built-in one,
+a USB webcam, or an iPhone as Continuity Camera. Allow camera access when macOS asks. Pairing is
+not needed.
+
+It works without a phone, but expect less precision than Face ID: a plain camera has no depth
+sensor, so the view shakes more (each profile keeps separate, steadier settings for the camera;
+raise **Smoothing** in Tuning if needed), it needs your face well lit from
+the front, and big head turns can take your face out of the picture. Frames are processed on your
+Mac and never stored or sent.
+
 ---
 
 ## Everyday use
@@ -180,6 +197,7 @@ the default; `headlink dump-config` prints every setting with its default value.
 | `recenterKeys` | Keys tapped on recenter (e.g. the game's "view center" key) |
 | `targetBundleID` | Only move the mouse while this app is frontmost |
 | `allowedSender` | Optional: accept poses only from this IP |
+| `camera` | Settings used instead when the source is the Mac camera, e.g. `"camera": {"filterMinCutoff": 0.3, "yaw": {"deadzone": 0.5}}`. Overrides only the keys it lists (axes key by key). Without it the camera gets a steadier filter and a little more dead zone and smoothing. Tuning edits this section while the source is Mac Camera |
 
 Use `headlink buttons` to find your joystick's button numbers.
 

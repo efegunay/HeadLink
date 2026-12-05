@@ -26,6 +26,9 @@ struct MenuContent: View {
         if model.status?.receiving == true {
             Text(model.networkSummary)
         }
+        if let source = model.sourceSummary {
+            Text(source)
+        }
         if let message = model.message {
             Text(message)
         }
