@@ -32,8 +32,12 @@ struct MenuContent: View {
         if let message = model.message {
             Text(message)
         }
-        if let problem = model.mouseWatchProblem {
-            Text(problem)
+        // Short lines: a menu is as wide as its longest item. Details are in the HeadLink window.
+        if model.mouseWatchProblem != nil {
+            Text("Mouse pause off: needs Input Monitoring")
+        }
+        if model.airpodsCallWarning != nil {
+            Text("AirPods in call mode: tracking is choppy")
         }
         if model.status?.receiving != true, let rejected = model.status?.rejected {
             Text("Ignored: \(rejected)")

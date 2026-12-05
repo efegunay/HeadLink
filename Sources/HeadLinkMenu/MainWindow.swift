@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import HeadLinkCore
 
 /// The HeadLink window (menu: "Open HeadLink…"), laid out like System Settings:
 /// a sidebar of panes and grouped forms. The menu bar menu stays as the quick way in.
@@ -28,13 +29,14 @@ final class MainWindowController {
 }
 
 enum MainTab: String, CaseIterable, Identifiable {
-    case status, tuning, iPhone, developer
+    case status, tuning, controls, iPhone, developer
     var id: Self { self }
 
     var title: String {
         switch self {
         case .status: "Overview"
         case .tuning: "Tuning"
+        case .controls: "Controls"
         case .iPhone: "iPhone"
         case .developer: "Developer"
         }
@@ -44,6 +46,7 @@ enum MainTab: String, CaseIterable, Identifiable {
         switch self {
         case .status: "gauge.with.dots.needle.67percent"
         case .tuning: "slider.horizontal.3"
+        case .controls: "gamecontroller"
         case .iPhone: "iphone"
         case .developer: "hammer"
         }
@@ -53,6 +56,7 @@ enum MainTab: String, CaseIterable, Identifiable {
         switch self {
         case .status: .blue
         case .tuning: .orange
+        case .controls: .purple
         case .iPhone: .green
         case .developer: .gray
         }
@@ -92,6 +96,9 @@ struct MainView: View {
                 // New sliders for another profile or the other source's settings.
                 .id("\(model.selectedProfile ?? "")|\(model.poseSource.rawValue)")
                 .onAppear { model.beginTuning() }
+        case .controls:
+            ControlsPane(model: model)
+                .onDisappear { model.cancelBinding() }
         case .iPhone:
             PairingView(model: model)
         case .developer:
@@ -164,8 +171,13 @@ struct OverviewPane: View {
                     }
                 } label: {
                     Text("Source")
-                    Text(sourceDetail)
                 }
+                // Own row: a wrapping subtitle inside the picker label makes the grouped
+                // Form clip the row's top (macOS 26).
+                Text(sourceDetail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if model.poseSource == .camera {
                     Picker("Camera", selection: Binding(get: { model.cameraID ?? model.cameras.first?.id ?? "" },
                                                         set: { model.setCamera($0) })) {
@@ -284,7 +296,6 @@ struct OverviewPane: View {
         }
     }
 
-    // One Text: a `switch` in the picker label breaks the Form row layout.
     private var sourceDetail: String {
         switch model.poseSource {
         case .iPhone: return "Face ID camera, most precise"
@@ -304,7 +315,7 @@ struct OverviewPane: View {
     }
 
     private var notices: [String] {
-        [model.message, model.mouseWatchProblem,
+        [model.message, model.mouseWatchProblem, model.airpodsCallWarning,
          model.status?.receiving != true ? model.status?.rejected.map { "Ignored: \($0)" } : nil]
             .compactMap { $0 }
     }
@@ -313,6 +324,78 @@ struct OverviewPane: View {
         guard let status = model.status, status.engineRunning, status.error == nil else { return .red }
         if status.paused || status.suspended || !status.active { return .yellow }
         return status.receiving ? .green : .gray
+    }
+}
+
+/// Joystick / HOTAS buttons for recenter, pause and precision: press to bind, saved in the profile.
+struct ControlsPane: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AppModel.ButtonAction.allCases) { action in
+                    LabeledContent {
+                        HStack {
+                            if model.bindingAction == action {
+                                Text("Press a button…").foregroundStyle(.tint)
+                                Button("Cancel") { model.cancelBinding() }
+                            } else {
+                                Text(describe(model.binding(for: action))).foregroundStyle(.secondary)
+                                Button("Set…") { model.startBinding(action) }
+                                Button("Clear") { model.clearBinding(action) }
+                                    .disabled(model.binding(for: action) == nil)
+                            }
+                        }
+                    } label: {
+                        Text(title(action))
+                        Text(detail(action))
+                    }
+                }
+            } header: {
+                Text("Joystick buttons")
+            } footer: {
+                Text(footer)
+            }
+
+            Section("Keyboard") {
+                LabeledContent("Recenter", value: "⌃⌥C")
+                LabeledContent("Pause", value: "⌃⌥P")
+                LabeledContent("Faster / slower", value: "⌃⌥↑ / ⌃⌥↓")
+            }
+        }
+        .formStyle(.grouped)
+        .disabled(model.selectedProfile == nil)
+    }
+
+    private var footer: String {
+        let found = model.controllers.isEmpty
+            ? "No joystick, HOTAS or gamepad found yet. Connect one and press a button."
+            : "Found: " + model.controllers.joined(separator: ", ") + "."
+        let profile = model.selectedProfile.map { "Saved in the \($0) profile. " } ?? ""
+        return "\(found) \(profile)The game sees these buttons too, so pick ones that do nothing in the game."
+    }
+
+    private func title(_ action: AppModel.ButtonAction) -> String {
+        switch action {
+        case .recenter: "Recenter"
+        case .pause: "Pause"
+        case .precision: "Precision"
+        }
+    }
+
+    private func detail(_ action: AppModel.ButtonAction) -> String {
+        switch action {
+        case .recenter: "Press to look straight ahead again"
+        case .pause: "Press to stop or resume head tracking"
+        case .precision: "Hold for finer head control while aiming"
+        }
+    }
+
+    private func describe(_ binding: HeadLinkCore.Settings.ButtonBinding?) -> String {
+        guard let binding else { return "Not set" }
+        let device = binding.device.flatMap { $0.isEmpty ? nil : $0 } ?? "Any controller"
+        return "\(device), button \(binding.button)"
     }
 }
 

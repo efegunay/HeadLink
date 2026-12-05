@@ -79,7 +79,9 @@ AirPods Pro, AirPods (3rd generation or later), AirPods Max and Beats headphones
 tracking have motion sensors that follow your head. In **HeadLink… › Overview**, set **Source** to
 **AirPods**, connect and wear them, and allow motion access when macOS asks (System Settings ›
 Privacy & Security › Motion & Fitness). The AirPods must be the Mac's sound output (Control Center ›
-Sound): they only send motion while they are. No camera, light or pairing is needed.
+Sound): they only send motion while they are. No camera, light or pairing is needed. During a call
+that uses the AirPods (FaceTime, voice chat), even with the Mac's microphone, they switch to call
+mode and Bluetooth delivers motion in ~300 ms bursts, so the view stutters until the call ends.
 
 They report head turn and tilt only (no lean, so no zoom), up to 50 times per second; HeadLink
 smooths that into even camera motion. The turn direction slowly drifts over time and resets when
@@ -98,7 +100,8 @@ thanks!
 | Recenter the view | **⌃⌥C**, or the menu bar icon › Recenter |
 | Pause / resume | **⌃⌥P** |
 | Switch game | Menu bar icon › Profile |
-| Change sensitivity | HeadLink… › Tuning |
+| Change sensitivity | In the game: recenter, turn your head as far as is comfortable, then press **⌃⌥↑** (faster) or **⌃⌥↓** (slower) until the view reaches where you want it. Saved in the profile. Or HeadLink… › Tuning |
+| Use joystick buttons | HeadLink… › Controls: **Set…**, then press the button for Recenter, Pause or Precision (hold for finer aiming) |
 | Add a game | HeadLink… › Overview › **New Profile…** (open the game first, then pick it as **Game app**) |
 | Update | When a new version is out, the menu shows **Update Available…**: download the new package and install it over the old one. Your profiles and pairing are kept. |
 
@@ -212,7 +215,7 @@ the default; `headlink dump-config` prints every setting with its default value.
 | `playoutDelay`, `predictTime` | Starting / fixed jitter buffer and late-packet prediction (seconds); `playoutDelay: 0` turns the buffer off |
 | `holdMouseButton` | Mouse button held while tracking (2 = right, for games with hold-to-look) |
 | `mouseSuspend` | Seconds to pause after you touch the real mouse |
-| `recenterButton`, `pauseButton`, `precisionButton` | Joystick buttons: `{"device": "T.Flight", "button": 3}`. The bundled profiles use a Thrustmaster T.Flight HOTAS; change `device` (part of the name) and `button` for yours |
+| `recenterButton`, `pauseButton`, `precisionButton` | Joystick buttons: `{"device": "T.Flight", "button": 3}`. The bundled profiles use a Thrustmaster T.Flight HOTAS; set yours in HeadLink… › Controls, or change `device` (part of the name) and `button` here |
 | `recenterKeys` | Keys tapped on recenter (e.g. the game's "view center" key) |
 | `targetBundleID` | Only move the mouse while this app is frontmost |
 | `allowedSender` | Optional: accept poses only from this IP |

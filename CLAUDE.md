@@ -282,6 +282,11 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
    Oyunda test edilmedi. trackir-macos sonradan okundu (kod alınmadı): AirPods 3'te pitch + = yukarı doğrulanmış (bizimle aynı);
    AirPods sadece Mac'in ses çıkışıyken hareket gönderiyor (UI/README'de yazıyor); izin paneli "Motion & Fitness".
    Onların ek fikirleri (AirTracker'dan): isteğe bağlı yavaş yaw kayma düzeltmesi (≤ N°/s merkeze çekme) — eklenmedi.
+   - **Controls sekmesi (2026-12-05):** JSON'suz joystick düğmesi atama (Recenter/Pause/Precision: "Set…" → düğmeye bas →
+     seçili profile `<action>Button` = {device: tam ürün adı, button}; aynı düğme diğer işten çıkar; bırakma olayı yutulur).
+     Hassasiyet kalibrasyonu: oyun içi kısayol ⌃⌥↑ / ⌃⌥↓ = yaw+pitch kazancı ×1.15 / ÷1.15 (5–80, 0.5'e yuvarlı), hemen
+     profile yazılır (aktif kaynağın bölümüne), ses: Tink / Pop, sınırda Funk. Akış: merkezle → kafayı rahat sınıra çevir →
+     kamera istenen yere gelene kadar ↑/↓. Sihirbaz yerine bu seçildi (oyun öndeyken app penceresine tuş gitmiyor).
 4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
 
 ## Amaç

@@ -24,7 +24,7 @@ struct TuningView: View {
             } header: {
                 Text("Speed")
             } footer: {
-                Text("Speed depends on the game's own mouse sensitivity, so set it once per game.")
+                Text("Speed depends on the game's own mouse sensitivity, so set it once per game. Easiest in the game itself: look straight ahead and recenter (⌃⌥C), turn your head as far as is comfortable, then press ⌃⌥↑ or ⌃⌥↓ until the view reaches where you want it.")
             }
 
             Section("Response") {

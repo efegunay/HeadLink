@@ -105,6 +105,13 @@ final class AppModel: ObservableObject {
     /// updates back until the menu closes.
     private var openMenus = 0
     private var heldStatus: ControlStatus??
+    /// Source status changes (camera fps, AirPods rate) held back the same way.
+    private var heldSourceUpdates: [() -> Void] = []
+
+    /// Runs `update` now, or when the menu closes if one is open.
+    private func whenMenuClosed(_ update: @escaping () -> Void) {
+        if openMenus > 0 { heldSourceUpdates.append(update) } else { update() }
+    }
 
     init() {
         selectedProfile = UserDefaults.standard.string(forKey: "profile")
@@ -117,9 +124,22 @@ final class AppModel: ObservableObject {
         hotkeys.register(keyCode: kVK_ANSI_P, modifiers: controlKey | optionKey) { [weak self] in
             Task { @MainActor in self?.togglePause() }
         }
+        // Speed up / down while playing (the game is frontmost, so the window's sliders are out of reach).
+        hotkeys.register(keyCode: kVK_UpArrow, modifiers: controlKey | optionKey) { [weak self] in
+            Task { @MainActor in self?.changeSpeed(faster: true) }
+        }
+        hotkeys.register(keyCode: kVK_DownArrow, modifiers: controlKey | optionKey) { [weak self] in
+            Task { @MainActor in self?.changeSpeed(faster: false) }
+        }
 
         buttons.onButton = { [weak self] device, button, pressed in
             Task { @MainActor in self?.handleButton(device: device, button: button, pressed: pressed) }
+        }
+        buttons.onDevice = { [weak self] name in
+            Task { @MainActor in
+                guard let self, !self.controllers.contains(name) else { return }
+                self.controllers.append(name)
+            }
         }
         buttons.start()
 
@@ -159,8 +179,10 @@ final class AppModel: ObservableObject {
         poll()
 
         camera.onStatus = { [weak self] visible, fps in
-            self?.cameraFaceVisible = visible
-            if let fps { self?.cameraFPS = fps }
+            self?.whenMenuClosed {
+                self?.cameraFaceVisible = visible
+                if let fps { self?.cameraFPS = fps }
+            }
         }
         if poseSource == .camera { startCamera() } // stops again at the first poll if paused
         if poseSource == .airpods { startAirPods() }
@@ -203,10 +225,12 @@ final class AppModel: ObservableObject {
         let source = airpods as? AirPodsSource ?? AirPodsSource()
         if airpods == nil {
             source.onStatus = { [weak self] connected, rate, error in
-                guard let self, self.poseSource == .airpods else { return }
-                self.airpodsConnected = connected
-                if let rate { self.airpodsRate = rate }
-                self.airpodsError = error
+                self?.whenMenuClosed {
+                    guard let self, self.poseSource == .airpods else { return }
+                    self.airpodsConnected = connected
+                    if let rate { self.airpodsRate = rate }
+                    self.airpodsError = error
+                }
             }
             airpods = source
         }
@@ -346,6 +370,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Allowed speed (gain) range, same as the Tuning sliders.
+    static let speedRange = 5.0...80.0
+
+    /// ⌃⌥↑ / ⌃⌥↓: both speeds 15% up or down, saved in the profile right away. A sound confirms;
+    /// "Funk" means the limit was reached.
+    func changeSpeed(faster: Bool) {
+        guard selectedProfile != nil else { return }
+        let factor = faster ? 1.15 : 1 / 1.15
+        var new = tuning
+        func step(_ gain: Double) -> Double {
+            (min(max(gain * factor, Self.speedRange.lowerBound), Self.speedRange.upperBound) * 2).rounded() / 2
+        }
+        new.yawGain = step(new.yawGain)
+        new.pitchGain = step(new.pitchGain)
+        guard new != tuning else {
+            NSSound(named: "Funk")?.play()
+            return
+        }
+        tuningTask?.cancel()
+        applyTuning(new)
+        NSSound(named: faster ? "Tink" : "Pop")?.play()
+    }
+
     /// Jitter buffer line for the menu and the tuning window.
     var networkSummary: String {
         guard let status, status.receiving else { return "Network: no data" }
@@ -405,6 +452,15 @@ final class AppModel: ObservableObject {
         case .camera: return "No data from camera"
         case .airpods: return "No data from AirPods"
         }
+    }
+
+    /// AirPods used by a call (FaceTime, Discord…) switch Bluetooth to call mode (24 kHz mono),
+    /// even when the call takes the Mac's microphone: motion then arrives in ~300 ms bursts
+    /// (measured 2026-12-05), far beyond the buffer.
+    var airpodsCallWarning: String? {
+        guard poseSource == .airpods, let status, status.receiving,
+              let jitter = status.networkJitter, jitter > 0.15 else { return nil }
+        return "AirPods motion is arriving in bursts, likely because a call (FaceTime, voice chat) has put them in call mode. Tracking is smooth again after the call."
     }
 
     /// Shown in the menu while a profile wants `mouseSuspend` but the mice cannot be read.
@@ -789,9 +845,79 @@ final class AppModel: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
+    // MARK: - Joystick button bindings (Controls pane)
+
+    /// Joystick / HOTAS / gamepad names seen since launch.
+    @Published private(set) var controllers: [String] = []
+    /// Action waiting for a button press in the Controls pane, or nil.
+    @Published private(set) var bindingAction: ButtonAction?
+    private var bindingTimeout: Task<Void, Never>?
+    /// The release of the button just bound, so it does not also trigger its new action.
+    private var swallowRelease: (String, Int)?
+
+    enum ButtonAction: String, CaseIterable, Identifiable {
+        case recenter, pause, precision
+        var id: String { rawValue }
+        /// Profile JSON key.
+        var key: String { rawValue + "Button" }
+    }
+
+    func binding(for action: ButtonAction) -> Settings.ButtonBinding? {
+        switch action {
+        case .recenter: settings.recenterButton
+        case .pause: settings.pauseButton
+        case .precision: settings.precisionButton
+        }
+    }
+
+    /// Waits for the next joystick button press (up to 15 s) and saves it for `action`.
+    func startBinding(_ action: ButtonAction) {
+        bindingAction = action
+        bindingTimeout?.cancel()
+        bindingTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.bindingAction = nil
+        }
+    }
+
+    func cancelBinding() {
+        bindingTimeout?.cancel()
+        bindingAction = nil
+    }
+
+    func clearBinding(_ action: ButtonAction) {
+        editSelectedProfile { $0[action.key] = nil }
+    }
+
+    private func bind(_ action: ButtonAction, device: String, button: Int) {
+        cancelBinding()
+        swallowRelease = (device, button)
+        NSSound(named: "Tink")?.play()
+        editSelectedProfile { root in
+            // One button, one action: take it away from any other action.
+            for other in ButtonAction.allCases where other != action {
+                if let b = root[other.key] as? [String: Any], b["button"] as? Int == button,
+                   (b["device"] as? String).map({ $0.isEmpty || device.localizedCaseInsensitiveContains($0) }) ?? true {
+                    root[other.key] = nil
+                }
+            }
+            root[action.key] = ["device": device, "button": button]
+        }
+    }
+
     // MARK: - Internals
 
     private func handleButton(device: String, button: Int, pressed: Bool) {
+        if let action = bindingAction {
+            // Binding mode: the press is the answer, not a command.
+            if pressed { bind(action, device: device, button: button) }
+            return
+        }
+        if let swallow = swallowRelease, swallow == (device, button), !pressed {
+            swallowRelease = nil
+            return
+        }
         if settings.precisionButton?.matches(device: device, button: button) == true {
             preciseHeld = pressed
             send(.precise(pressed))
@@ -877,7 +1003,11 @@ final class AppModel: ObservableObject {
 
     private func menuClosed() {
         openMenus = max(0, openMenus - 1)
-        guard openMenus == 0, let held = heldStatus else { return }
+        guard openMenus == 0 else { return }
+        let updates = heldSourceUpdates
+        heldSourceUpdates.removeAll()
+        updates.forEach { $0() }
+        guard let held = heldStatus else { return }
         heldStatus = nil
         status = held
     }
