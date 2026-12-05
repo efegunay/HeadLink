@@ -17,6 +17,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     /// Newer release on GitHub than this app (checked at launch and once a day), or nil.
     @Published private(set) var availableUpdate: UpdateCheck.Release?
+
+    /// Where head poses come from: the iPhone app (default) or a Mac camera.
+    enum PoseSource: String, CaseIterable { case iPhone = "iphone", camera }
+    @Published private(set) var poseSource = PoseSource(rawValue: UserDefaults.standard.string(forKey: "poseSource") ?? "") ?? .iPhone
+    @Published private(set) var cameraID = UserDefaults.standard.string(forKey: "cameraID")
+    @Published private(set) var cameras: [CameraSource.Camera] = []
+    /// Camera source state: face seen in the last frames, measured frame rate, start error.
+    @Published private(set) var cameraFaceVisible = false
+    @Published private(set) var cameraFPS: Int?
+    @Published private(set) var cameraError: String?
+    /// Camera off while tracking is paused (no green light while it is not needed).
+    @Published private(set) var cameraPaused = false
+    private let camera = CameraSource()
     private var updateTask: Task<Void, Never>?
 
     static let profilesDirectory = FileManager.default
@@ -128,12 +141,78 @@ final class AppModel: ObservableObject {
         pollTimer = timer
         poll()
 
+        camera.onStatus = { [weak self] visible, fps in
+            self?.cameraFaceVisible = visible
+            if let fps { self?.cameraFPS = fps }
+        }
+        if poseSource == .camera { startCamera() } // stops again at the first poll if paused
+
         updateTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.checkForUpdate()
                 try? await Task.sleep(nanoseconds: 24 * 3600 * 1_000_000_000)
             }
         }
+    }
+
+    // MARK: - Pose source
+
+    /// Stops the capture session while tracking is paused, restarts it on resume.
+    private func updateCameraRunning(paused: Bool) {
+        guard poseSource == .camera, paused != cameraPaused else { return }
+        cameraPaused = paused
+        if paused { stopCamera(keepPaused: true) } else { startCamera() }
+    }
+
+    func setPoseSource(_ source: PoseSource) {
+        guard source != poseSource else { return }
+        poseSource = source
+        UserDefaults.standard.set(source.rawValue, forKey: "poseSource")
+        cameraPaused = false
+        loadSelectedProfile() // the profile's camera or iPhone settings
+        if source == .camera {
+            if status?.paused == true { cameraPaused = true } else { startCamera() }
+        } else {
+            stopCamera()
+        }
+    }
+
+    func setCamera(_ id: String) {
+        cameraID = id
+        UserDefaults.standard.set(id, forKey: "cameraID")
+        if poseSource == .camera, !cameraPaused { startCamera() }
+    }
+
+    func refreshCameras() {
+        cameras = CameraSource.cameras()
+    }
+
+    private func startCamera() {
+        refreshCameras()
+        cameraError = nil
+        cameraFPS = nil
+        let id = cameraID, key = pairing
+        Task {
+            let error = await camera.start(cameraID: id, pairing: key)
+            self.cameraError = error
+        }
+    }
+
+    private func stopCamera(keepPaused: Bool = false) {
+        if !keepPaused { cameraPaused = false }
+        camera.stop()
+        cameraFaceVisible = false
+        cameraFPS = nil
+        cameraError = nil
+    }
+
+    /// Menu line, e.g. "Mac camera · face visible · 30 fps".
+    var sourceSummary: String? {
+        guard poseSource == .camera else { return nil }
+        if cameraPaused { return "Mac camera · off while paused" }
+        if let cameraError { return "Mac camera: \(cameraError)" }
+        let face = cameraFaceVisible ? "face visible" : "face not found"
+        return "Mac camera · \(face)" + (cameraFPS.map { " · \($0) fps" } ?? "")
     }
 
     // MARK: - Updates
@@ -201,7 +280,7 @@ final class AppModel: ObservableObject {
         guard let name = selectedProfile, new != tuning else { return }
         let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
         do {
-            let data = try Tuning.apply(new, to: Data(contentsOf: url), fallback: settings)
+            let data = try Tuning.apply(new, to: Data(contentsOf: url), fallback: settings, camera: poseSource == .camera)
             try data.write(to: url, options: .atomic)
             loadSelectedProfile()
         } catch {
@@ -240,6 +319,7 @@ final class AppModel: ObservableObject {
         }
         pairing = new
         send(.pair(key: new?.base64))
+        if poseSource == .camera, !cameraPaused { startCamera() } // sign with the new key
     }
 
     /// The daemon restarted, or its key differs (e.g. after a reinstall): hand it ours.
@@ -260,7 +340,8 @@ final class AppModel: ObservableObject {
         if !status.active { return "Waiting for game" }
         if status.suspended { return "Mouse in use" }
         if status.precise { return "Precision mode" }
-        return status.receiving ? "Tracking" : "No data from iPhone"
+        if status.receiving { return "Tracking" }
+        return poseSource == .camera ? "No data from camera" : "No data from iPhone"
     }
 
     /// Shown in the menu while a profile wants `mouseSuspend` but the mice cannot be read.
@@ -492,7 +573,8 @@ final class AppModel: ObservableObject {
         }
         let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
         do {
-            let json = try String(contentsOf: url, encoding: .utf8)
+            let file = try Data(contentsOf: url)
+            let json = String(decoding: try SourceProfile.effective(file, camera: poseSource == .camera), as: UTF8.self)
             settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
             selectedProfile = name
             message = nil
@@ -721,6 +803,7 @@ final class AppModel: ObservableObject {
                 self.wasReachable = reachable
                 self.publish(status)
                 if let status { self.syncPairing(status) }
+                self.updateCameraRunning(paused: status?.paused == true)
             }
         }
     }
