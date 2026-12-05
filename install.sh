@@ -23,6 +23,15 @@ echo "==> Installing daemon (sudo)"
 # Root-owned location: a root daemon must not run a binary the user can modify.
 sudo mkdir -p "$DAEMON_DIR"
 sudo install -m 755 -o root -g wheel "$BIN/headlink" "$DAEMON_DIR/headlink"
+# Control channel secret: readable only by you (the menu app) and root (the daemon), so
+# other users and processes running as someone else cannot command the root daemon.
+# Kept across reinstalls.
+TOKEN="$DAEMON_DIR/control-token"
+if ! sudo test -s "$TOKEN"; then
+    sudo sh -c "umask 077; head -c 32 /dev/urandom | base64 > '$TOKEN'"
+fi
+sudo chown "$USER" "$TOKEN"
+sudo chmod 600 "$TOKEN"
 sudo tee "$PLIST" > /dev/null <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -82,7 +91,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-codesign --force --sign - "$APP"
+# A real signing identity keeps macOS privacy grants (Input Monitoring for mouseSuspend) across
+# reinstalls; ad-hoc signatures change with every build and lose them.
+IDENTITY="${HEADLINK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
+codesign --force --sign "${IDENTITY:--}" "$APP"
 open "$APP"
 
 echo

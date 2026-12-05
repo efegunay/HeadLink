@@ -11,6 +11,8 @@ struct HeadLinkPhoneApp: App {
 
 struct ContentView: View {
     @StateObject private var tracker = FaceTracker()
+    @State private var scanning = false
+    @State private var pairError: String?
 
     var body: some View {
         NavigationStack {
@@ -22,20 +24,48 @@ struct ContentView: View {
                     }
                 }
 
-                Section("Mac") {
-                    TextField("Mac IP address (e.g. 192.168.1.117)", text: $tracker.host)
+                Section {
+                    if let pairing = tracker.pairing {
+                        LabeledContent("Paired with", value: pairing.macName)
+                    } else {
+                        Text("Not paired: on the Mac, choose HeadLink › Pair iPhone… and scan the code.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Scan Pairing Code") { scanning = true }
+                    Button("Paste Pairing Code") {
+                        pairError = tracker.pair(with: UIPasteboard.general.string ?? "")
+                            ? nil : "The clipboard holds no HeadLink pairing code."
+                    }
+                    if let pairError {
+                        Text(pairError).foregroundStyle(.red)
+                    }
+                    if tracker.pairing != nil {
+                        Button("Unpair", role: .destructive) { tracker.unpair() }
+                    }
+                } header: {
+                    Text("Pairing")
+                }
+                .disabled(tracker.isRunning)
+
+                Section {
+                    TextField("Mac IP (empty = find automatically)", text: $tracker.host)
                         .keyboardType(.numbersAndPunctuation)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .disabled(tracker.isRunning)
                     LabeledContent("Port", value: "\(tracker.port)")
+                } header: {
+                    Text("Mac")
                 }
 
                 Section {
                     Button(tracker.isRunning ? "Stop" : "Start") {
                         tracker.isRunning ? tracker.stop() : tracker.start()
                     }
-                    .disabled(!FaceTracker.isSupported || tracker.host.isEmpty)
+                    .disabled(!FaceTracker.isSupported)
+                    if !tracker.linkStatus.isEmpty {
+                        Text(tracker.linkStatus).foregroundStyle(.secondary)
+                    }
                 }
 
                 if tracker.isRunning {
@@ -50,6 +80,13 @@ struct ContentView: View {
             }
             .monospacedDigit()
             .navigationTitle("HeadLink")
+            .sheet(isPresented: $scanning) {
+                QRScannerView { code in
+                    scanning = false
+                    pairError = tracker.pair(with: code) ? nil : "That QR code is not a HeadLink pairing code."
+                }
+                .ignoresSafeArea()
+            }
         }
     }
 }

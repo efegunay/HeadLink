@@ -24,6 +24,18 @@ const char *vhid_status(void);
 /// Relative pointer motion in HID counts. Large values are split into several reports.
 void vhid_move(int32_t dx, int32_t dy);
 
+/// Vertical scroll wheel steps (positive = wheel up / away from the user).
+void vhid_scroll(int32_t steps);
+
+/// Also initializes the virtual keyboard (now, or once connected). Poll `vhid_keyboard_ready()`.
+void vhid_keyboard_enable(void);
+
+/// True once the virtual keyboard is ready to receive reports.
+bool vhid_keyboard_ready(void);
+
+/// Keyboard page (0x07) usages reported as held; count 0 releases all keys.
+void vhid_set_keys(const uint16_t *usages, int32_t count);
+
 /// Buttons reported as held (bit 0 = left, bit 1 = right, bit 2 = middle). Sent at once
 /// and included in every following motion report. Pass 0 to release.
 void vhid_set_buttons(uint32_t mask);

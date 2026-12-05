@@ -28,12 +28,21 @@ struct MenuContent: View {
         if let message = model.message {
             Text(message)
         }
+        if let problem = model.mouseWatchProblem {
+            Text(problem)
+        }
+        if model.status?.receiving != true, let rejected = model.status?.rejected {
+            Text("Ignored: \(rejected)")
+        }
 
         Divider()
 
         Button("Recenter (⌃⌥C)") { model.recenter() }
         Button(model.status?.paused == true ? "Resume (⌃⌥P)" : "Pause (⌃⌥P)") { model.togglePause() }
             .disabled(model.status?.engineRunning != true)
+        if let zoomOn = model.status?.zoomOn {
+            Button(zoomOn ? "Head Zoom: On (hold recenter button)" : "Head Zoom: Off (hold recenter button)") { model.toggleZoom() }
+        }
 
         Divider()
 
@@ -58,6 +67,7 @@ struct MenuContent: View {
             model.loadSelectedProfile()
         }
         Button("Open Profiles Folder") { model.openProfilesFolder() }
+        Button(model.pairing == nil ? "Pair iPhone… (off)" : "Pair iPhone… (on)") { model.openPairing() }
         Button("Pointing Test…") { model.openPointingTest() }
             .disabled(model.status?.engineRunning != true)
         Button("Gaze Test…") { model.openGazeTest() }

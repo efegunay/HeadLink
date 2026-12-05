@@ -14,13 +14,26 @@ namespace {
 
 using client_t = pqrs::karabiner::driverkit::virtual_hid_device_service::client;
 using pointing_input = pqrs::karabiner::driverkit::virtual_hid_device_driver::hid_report::pointing_input;
+using keyboard_input = pqrs::karabiner::driverkit::virtual_hid_device_driver::hid_report::keyboard_input;
+using keyboard_parameters_t = pqrs::karabiner::driverkit::virtual_hid_device_service::virtual_hid_keyboard_parameters;
+
+// Same Apple vendor/product IDs as Karabiner-Elements' own virtual keyboard: macOS knows
+// the keyboard type, so the Keyboard Setup Assistant does not appear (the driver's default
+// 0x16c0/0x27db triggers it).
+keyboard_parameters_t keyboard_parameters() {
+  return keyboard_parameters_t(pqrs::hid::vendor_id::value_t(0x05ac),
+                               pqrs::hid::product_id::value_t(0x024f),
+                               pqrs::hid::country_code::value_t(0));
+}
 
 std::mutex mutex;
 std::unique_ptr<client_t> client;
 std::atomic<bool> pointing_ready(false);
+std::atomic<bool> keyboard_wanted(false);
+std::atomic<bool> keyboard_ready(false);
 uint32_t held_buttons = 0; // guarded by mutex
 
-pointing_input make_report(int8_t x, int8_t y) {
+pointing_input make_report(int8_t x, int8_t y, int8_t wheel = 0) {
   pointing_input report;
   for (uint8_t b = 0; b < 32; ++b) {
     if (held_buttons & (1u << b)) {
@@ -29,6 +42,7 @@ pointing_input make_report(int8_t x, int8_t y) {
   }
   report.x = static_cast<uint8_t>(x);
   report.y = static_cast<uint8_t>(y);
+  report.vertical_wheel = static_cast<uint8_t>(wheel);
   return report;
 }
 std::string status = "not started";
@@ -56,6 +70,9 @@ extern "C" void vhid_start(void) {
     std::lock_guard<std::mutex> lock(mutex);
     if (client) {
       client->async_virtual_hid_pointing_initialize();
+      if (keyboard_wanted) {
+        client->async_virtual_hid_keyboard_initialize(keyboard_parameters());
+      }
     }
   });
   client->connect_failed.connect([](auto &&error_code) {
@@ -63,6 +80,7 @@ extern "C" void vhid_start(void) {
   });
   client->closed.connect([] {
     pointing_ready = false;
+    keyboard_ready = false;
     set_status("closed");
   });
   client->error_occurred.connect([](auto &&error_code) {
@@ -83,7 +101,36 @@ extern "C" void vhid_start(void) {
     pointing_ready = ready;
   });
 
+  client->virtual_hid_keyboard_ready.connect([](auto &&ready) {
+    keyboard_ready = ready;
+  });
+
   client->async_start();
+}
+
+extern "C" void vhid_keyboard_enable(void) {
+  std::lock_guard<std::mutex> lock(mutex);
+  keyboard_wanted = true;
+  if (client) {
+    // Harmless if not connected yet: the connected handler initializes it then.
+    client->async_virtual_hid_keyboard_initialize(keyboard_parameters());
+  }
+}
+
+extern "C" bool vhid_keyboard_ready(void) {
+  return keyboard_ready;
+}
+
+extern "C" void vhid_set_keys(const uint16_t *usages, int32_t count) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!client || !keyboard_ready) {
+    return;
+  }
+  keyboard_input report;
+  for (int32_t i = 0; i < count; ++i) {
+    report.keys.insert(usages[i]);
+  }
+  client->async_post_report(report);
 }
 
 extern "C" bool vhid_pointing_ready(void) {
@@ -113,6 +160,18 @@ extern "C" void vhid_move(int32_t dx, int32_t dy) {
   }
 }
 
+extern "C" void vhid_scroll(int32_t steps) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!client || !pointing_ready) {
+    return;
+  }
+  while (steps != 0) {
+    int32_t s = std::clamp(steps, -127, 127);
+    client->async_post_report(make_report(0, 0, static_cast<int8_t>(s)));
+    steps -= s;
+  }
+}
+
 extern "C" void vhid_set_buttons(uint32_t mask) {
   std::lock_guard<std::mutex> lock(mutex);
   held_buttons = mask;
@@ -130,6 +189,7 @@ extern "C" void vhid_stop(void) {
     client = nullptr;
   }
   pointing_ready = false;
+  keyboard_ready = false;
   // Must run before process exit, otherwise static destructors abort.
   pqrs::dispatcher::extra::terminate_shared_dispatcher();
 }

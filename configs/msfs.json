@@ -1,11 +1,11 @@
 {
-  "allowedSender": "192.168.1.115",
   "filterBeta": 0.05,
   "filterMinCutoff": 0.3,
   "gapGlide": 0.25,
   "gazeCountsPerScreen": 600,
   "holdMouseButton": 2,
   "maxSpeed": 550,
+  "mouseSuspend": 1.5,
   "outputHz": 250,
   "outputSpan": 0.017,
   "outputSpring": 0.04,

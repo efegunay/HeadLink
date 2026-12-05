@@ -74,9 +74,20 @@ public struct Mapper {
 
     /// Shifts the camera by (dx, dy) counts on top of the head mapping (gaze snap).
     public mutating func snap(dx: Double, dy: Double) {
-        snapX += dx
-        snapY += dy
+        guard dx.isFinite, dy.isFinite else { return }
+        snapX = Self.clampCounts(snapX + dx)
+        snapY = Self.clampCounts(snapY + dy)
         if let limit = yawAxis.limit { snapX = min(max(snapX, -2 * limit), 2 * limit) }
+        if let limit = pitchAxis.limit { snapY = min(max(snapY, -2 * limit), 2 * limit) }
+    }
+
+    /// Hard bound for any camera offset (counts): far beyond any game's view limit, but
+    /// keeps `Int` conversion and the HID report loop safe whatever the input.
+    static let maxCounts = 1_000_000.0
+
+    /// Clamps to ±`maxCounts`; NaN becomes 0.
+    static func clampCounts(_ v: Double) -> Double {
+        v.isNaN ? 0 : min(max(v, -maxCounts), maxCounts)
     }
 
     /// Gompertz speed curve (Evaluation of control modes for head motion-based control,
@@ -111,8 +122,10 @@ public struct Mapper {
         hasCenter = true
     }
 
-    /// - Parameter emit: false while paused / target app not frontmost.
-    ///   We still track the target so resuming causes no jump.
+    /// - Parameter emit: false while paused / suspended / target app not frontmost. The camera
+    ///   does not move then, so nothing is sent and nothing is forgotten: the first emitting
+    ///   update returns the whole distance to where the head points now, keeping the
+    ///   head-camera relation (the caller should glide that jump).
     /// - Returns: mouse delta in counts (screen coords: +x right, +y down).
     /// - Parameter time: sample time (s); drives velocity precision mode (default 60 Hz steps).
     public mutating func update(yaw: Double, pitch: Double, emit: Bool, time: Double? = nil) -> (dx: Int, dy: Int) {
@@ -156,14 +169,10 @@ public struct Mapper {
         targetYD += snapY
         if let limit = yawAxis.limit { targetXD = min(max(targetXD, -limit), limit) }
         if let limit = pitchAxis.limit { targetYD = min(max(targetYD, -limit), limit) }
-        let targetX = Int(targetXD.rounded())
-        let targetY = Int(targetYD.rounded())
+        let targetX = Int(Self.clampCounts(targetXD).rounded())
+        let targetY = Int(Self.clampCounts(targetYD).rounded())
 
-        guard emit else {
-            outX.reset(to: targetX)
-            outY.reset(to: targetY)
-            return (0, 0)
-        }
+        guard emit else { return (0, 0) }
         // No sticky band in precision mode: involuntary head wander and deliberate aiming
         // micro-moves look the same, so a band swallows both. Scaling by p already shrinks
         // the wander, and aiming (look-to-lock) needs every count.

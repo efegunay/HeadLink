@@ -13,6 +13,7 @@ usage:
                                        Receive opentrack UDP and move the camera.
   headlink daemon                      Root LaunchDaemon mode, controlled by the menu bar app (see install.sh).
   headlink buttons                     Print joystick/HOTAS button presses (to pick precisionButton).
+  headlink mice                        Print which physical mice/trackpads report use (checks mouseSuspend detection).
   headlink dump-config                 Print default settings as JSON.
 
 hotkeys while running:  ⌃⌥C recenter   ⌃⌥P pause/resume   ⌃C quit
@@ -188,6 +189,14 @@ case "daemon":
     let dry = args.contains("--dry-run")
     guard dry || MouseOutput.isRoot else { fail(rootHint) }
     Daemon(dryRun: dry).run()
+case "mice":
+    let mice = MouseActivityMonitor()
+    mice.onActivity = { print("mouse activity: \($0)") }
+    let ok = mice.start()
+    for device in mice.devices() { print("\(device.usable ? "watching" : "CANNOT READ"): \(device.name)") }
+    guard ok else { fail("no readable mouse (Input Monitoring permission?)") }
+    print("move or click a mouse; the Karabiner virtual mouse must NOT show up. ⌃C quits.")
+    withExtendedLifetime(mice) { RunLoop.main.run() }
 case "dump-config": print(Settings().jsonString())
 default: print(usage)
 }

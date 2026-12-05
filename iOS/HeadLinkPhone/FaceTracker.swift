@@ -13,9 +13,14 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
     @Published var pitch = 0.0
     @Published var roll = 0.0
     @Published var packetsPerSecond = 0
+    /// Optional fixed Mac address; empty = find the Mac over Bonjour.
     @Published var host: String {
         didSet { UserDefaults.standard.set(host, forKey: "host") }
     }
+    /// Key shared with the Mac (QR code); packets are signed with it. nil = unsigned.
+    @Published private(set) var pairing: PhonePairing? = PhonePairing.load()
+    /// "Searching for Mac…", "Sending to …".
+    @Published var linkStatus = ""
 
     static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
     let port: UInt16 = 4242
@@ -25,13 +30,16 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
     private let session = ARSession()
     private let arQueue = DispatchQueue(label: "headlink.ar")
     private let sendQueue = DispatchQueue(label: "headlink.udp")
-    private var connection: NWConnection?
+    private var connection: NWConnection? // sendQueue
+    private var browser: NWBrowser?
 
     // Touched only on arQueue.
     private var yawReference: Double?
     private var lastUIUpdate: TimeInterval = 0
     private var packetCount = 0
     private var rateWindowStart: TimeInterval = 0
+    private var signer: PhonePairing?
+    private var lastSequence: UInt64 = 0
 
     override init() {
         host = UserDefaults.standard.string(forKey: "host") ?? ""
@@ -40,17 +48,29 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
         session.delegateQueue = arQueue
     }
 
+    func pair(with payload: String) -> Bool {
+        guard let new = PhonePairing(payload: payload) else { return false }
+        PhonePairing.save(new)
+        pairing = new
+        return true
+    }
+
+    func unpair() {
+        PhonePairing.save(nil)
+        pairing = nil
+    }
+
     func start() {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
-        guard Self.isSupported, !trimmed.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        guard Self.isSupported, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        let pairing = self.pairing
+        arQueue.async { self.signer = pairing }
 
-        // Voice-class QoS (DSCP EF -> Wi-Fi WMM voice queue): the lowest-latency queue,
-        // so the radio is less likely to batch our packets (measured bursts up to 100 ms).
-        let params = NWParameters.udp
-        params.serviceClass = .interactiveVoice
-        let connection = NWConnection(host: NWEndpoint.Host(trimmed), port: nwPort, using: params)
-        connection.start(queue: sendQueue)
-        self.connection = connection
+        if trimmed.isEmpty {
+            browse(for: pairing?.fingerprint)
+        } else {
+            connect(to: .hostPort(host: NWEndpoint.Host(trimmed), port: nwPort), name: trimmed)
+        }
 
         let config = ARFaceTrackingConfiguration()
         // Gravity alignment: yaw is around the real vertical axis, so it does not
@@ -69,12 +89,61 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
 
     func stop() {
         session.pause()
-        connection?.cancel()
-        connection = nil
+        browser?.cancel()
+        browser = nil
+        sendQueue.async {
+            self.connection?.cancel()
+            self.connection = nil
+        }
+        linkStatus = ""
         UIApplication.shared.isIdleTimerDisabled = false
         isRunning = false
         faceVisible = false
         packetsPerSecond = 0
+    }
+
+    // MARK: - Network
+
+    /// Voice-class QoS (DSCP EF -> Wi-Fi WMM voice queue): the lowest-latency queue,
+    /// so the radio is less likely to batch our packets (measured bursts up to 100 ms).
+    private func connect(to endpoint: NWEndpoint, name: String) {
+        let params = NWParameters.udp
+        params.serviceClass = .interactiveVoice
+        let connection = NWConnection(to: endpoint, using: params)
+        sendQueue.async {
+            self.connection?.cancel()
+            self.connection = connection
+            connection.start(queue: self.sendQueue)
+        }
+        DispatchQueue.main.async { self.linkStatus = "Sending to \(name)" }
+    }
+
+    /// Finds the Mac over Bonjour: the one whose TXT "id" matches our key, or any Mac
+    /// when not paired. Keeps browsing, so a Mac that starts later is still found.
+    private func browse(for fingerprint: String?) {
+        linkStatus = "Searching for Mac…"
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: PhonePairing.serviceType, domain: nil), using: .udp)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self else { return }
+            let match = results.first { result in
+                guard let fingerprint else { return true }
+                if case let .bonjour(txt) = result.metadata { return txt["id"] == fingerprint }
+                return false
+            }
+            guard let match else { return }
+            var name = "Mac"
+            if case let .service(serviceName, _, _, _) = match.endpoint { name = serviceName }
+            self.connect(to: match.endpoint, name: name)
+            browser.cancel()
+            DispatchQueue.main.async { if self.browser === browser { self.browser = nil } }
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            if case let .failed(error) = state {
+                DispatchQueue.main.async { self?.linkStatus = "Mac search failed: \(error)" }
+            }
+        }
+        browser.start(queue: sendQueue)
+        self.browser = browser
     }
 
     // MARK: - ARSessionDelegate (arQueue)
@@ -125,12 +194,17 @@ final class FaceTracker: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Helpers
 
     private func send(_ values: [Double]) {
-        var data = Data(capacity: 72)
+        var data = Data(capacity: 96)
         for value in values {
             var le = value.bitPattern.littleEndian
             withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
         }
-        connection?.send(content: data, completion: .idempotent)
+        if let signer {
+            // Strictly increasing, and close to the Mac's wall clock (it rejects stale packets).
+            lastSequence = max(lastSequence + 1, UInt64(Date().timeIntervalSince1970 * 1_000_000))
+            data = signer.sign(data, sequence: lastSequence)
+        }
+        sendQueue.async { self.connection?.send(content: data, completion: .idempotent) }
     }
 
     /// Updates the UI at most 10 times per second.

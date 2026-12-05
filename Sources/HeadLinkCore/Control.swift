@@ -9,6 +9,44 @@ public enum Control {
         .flatMap { UInt16($0) } ?? 4244
 }
 
+/// Shared secret for the control channel. `install.sh` creates it readable only by the
+/// installing user (and root), so other local users and processes running as someone else
+/// cannot drive the root daemon (load profiles, tap keys through the virtual keyboard).
+public enum ControlAuth {
+    /// HEADLINK_CONTROL_TOKEN_FILE overrides it (tests next to an installed daemon).
+    public static let tokenFile = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HEADLINK_CONTROL_TOKEN_FILE"]
+                                          ?? "/Library/Application Support/HeadLink/control-token")
+
+    /// The token, or nil if the file is missing, unreadable or empty.
+    public static func readToken() -> String? {
+        guard let text = try? String(contentsOf: tokenFile, encoding: .utf8) else { return nil }
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
+    }
+
+    /// Constant-time comparison (no timing hint about how much of a guess was right).
+    public static func matches(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        var diff: UInt8 = 0
+        for i in x.indices { diff |= x[i] ^ y[i] }
+        return diff == 0
+    }
+
+    public static let unauthorizedError = "not authorized: run ./install.sh again (control token missing or changed)"
+}
+
+/// One datagram from the app: the command plus the control token.
+public struct ControlRequest: Codable, Sendable {
+    public var token: String
+    public var command: ControlCommand
+
+    public init(token: String, command: ControlCommand) {
+        self.token = token
+        self.command = command
+    }
+}
+
 public enum ControlCommand: Codable, Sendable {
     case status
     case recenter
@@ -23,6 +61,12 @@ public enum ControlCommand: Codable, Sendable {
     case record(seconds: Double)
     /// Gaze snap: shift the camera by these counts (smoothly) on top of the head mapping.
     case snap(dx: Double, dy: Double)
+    /// Head-distance zoom on/off; nil = toggle.
+    case zoom(Bool?)
+    /// The physical mouse was just used (sent at most ~10 times a second while it is).
+    case mouseActivity
+    /// Phone pairing key (base64, see `Pairing`); nil = unpaired (accept unsigned packets).
+    case pair(key: String?)
 }
 
 public struct ControlStatus: Codable, Sendable {
@@ -30,6 +74,8 @@ public struct ControlStatus: Codable, Sendable {
     public var paused = false
     public var precise = false
     public var active = true
+    /// Output held because the physical mouse is in use (`Settings.mouseSuspend`).
+    public var suspended = false
     /// A pose packet arrived in the last 0.5 s (the phone sends nothing while the face is lost).
     public var receiving = false
     public var sender: String?
@@ -42,6 +88,14 @@ public struct ControlStatus: Codable, Sendable {
     /// Head angle (degrees) relative to the recenter pose.
     public var headYaw: Double?
     public var headPitch: Double?
+    /// Head-distance zoom state; nil when the profile has no zoom.
+    public var zoomOn: Bool?
+    /// Pose packets are only accepted when signed with the paired key.
+    public var paired: Bool?
+    /// Key fingerprint the daemon uses (the app checks it matches its own key).
+    public var pairingID: String?
+    /// Why the last packet or sender was refused (last 10 s), e.g. an unpaired phone.
+    public var rejected: String?
 
     public init() {}
 }
@@ -51,12 +105,16 @@ public final class ControlServer {
     private let listener: NWListener
     private let queue: DispatchQueue
     private let handler: (ControlCommand) -> ControlStatus
+    private let isAuthorized: (String) -> Bool
 
-    public init(queue: DispatchQueue, handler: @escaping (ControlCommand) -> ControlStatus) throws {
+    /// - Parameter isAuthorized: checks a request's token (see `ControlAuth`).
+    public init(queue: DispatchQueue, isAuthorized: @escaping (String) -> Bool,
+                handler: @escaping (ControlCommand) -> ControlStatus) throws {
         let params = NWParameters.udp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Control.port)!)
         listener = try NWListener(using: params)
         self.queue = queue
+        self.isAuthorized = isAuthorized
         self.handler = handler
     }
 
@@ -77,11 +135,19 @@ public final class ControlServer {
             // UDP flow holds a file descriptor, so close it after replying; leaving them open
             // exhausted the daemon's 256-fd limit and it stopped answering.
             guard let data, error == nil,
-                  let command = try? JSONDecoder().decode(ControlCommand.self, from: data) else {
+                  let request = try? JSONDecoder().decode(ControlRequest.self, from: data) else {
                 connection.cancel()
                 return
             }
-            let reply = (try? JSONEncoder().encode(self.handler(command))) ?? Data()
+            let status: ControlStatus
+            if self.isAuthorized(request.token) {
+                status = self.handler(request.command)
+            } else {
+                var refused = ControlStatus()
+                refused.error = ControlAuth.unauthorizedError
+                status = refused
+            }
+            let reply = (try? JSONEncoder().encode(status)) ?? Data()
             connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
         }
     }
@@ -95,7 +161,9 @@ public final class ControlClient {
 
     public func send(_ command: ControlCommand, timeout: TimeInterval = 0.5,
                      completion: @escaping (ControlStatus?) -> Void) {
-        guard let data = try? JSONEncoder().encode(command) else { completion(nil); return }
+        // Read each time: cheap, and picks up a token that `install.sh` replaced.
+        let request = ControlRequest(token: ControlAuth.readToken() ?? "", command: command)
+        guard let data = try? JSONEncoder().encode(request) else { completion(nil); return }
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Control.port)!, using: .udp)
         var finished = false
         let finish: (ControlStatus?) -> Void = { status in

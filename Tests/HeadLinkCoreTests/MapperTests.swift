@@ -27,6 +27,22 @@ final class MapperTests: XCTestCase {
         XCTAssertEqual(m.update(yaw: 14, pitch: 0, emit: true).dx, 30, "back to full mapping (140 - 110)")
     }
 
+    func testHoldKeepsHeadCameraRelation() {
+        var m = Mapper(settings: makeSettings())
+        _ = m.update(yaw: 0, pitch: 0, emit: true) // centers here
+        XCTAssertEqual(m.update(yaw: 10, pitch: 0, emit: true).dx, 100)
+
+        // Paused / mouse in use: the head turns, the camera must not.
+        XCTAssertEqual(m.update(yaw: 14, pitch: 2, emit: false).dx, 0)
+        XCTAssertEqual(m.update(yaw: 20, pitch: 5, emit: false).dy, 0)
+
+        // Resuming returns the whole distance, so 20° of head is 200 counts of camera again.
+        let back = m.update(yaw: 20, pitch: 5, emit: true)
+        XCTAssertEqual(back.dx, 100)
+        XCTAssertEqual(back.dy, -50)
+        XCTAssertEqual(m.update(yaw: 0, pitch: 0, emit: true).dx, -200, "head at center = camera at center")
+    }
+
     func testPerAxisPrecisionFactor() {
         var settings = makeSettings()
         settings.pitch.precisionFactor = 0.5

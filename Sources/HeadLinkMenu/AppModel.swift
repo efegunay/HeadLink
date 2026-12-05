@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.hid
 import Carbon.HIToolbox
 import HeadLinkCore
 import ServiceManagement
@@ -22,8 +23,20 @@ final class AppModel: ObservableObject {
     private let client = ControlClient()
     private let hotkeys = Hotkeys()
     private let buttons = HIDButtonMonitor()
+    private let mouse = MouseActivityMonitor()
+    /// False when macOS refuses to let us read the mice (Input Monitoring not granted).
+    private var mouseWatching = false
+    private var askedForMouseAccess = false
     private var settings = Settings()
     private let pointingTest = PointingTestController()
+    private let pairingWindow = PairingController()
+
+    /// Phone pairing key (see `Pairing`); nil = pairing off. The app owns it and keeps the
+    /// daemon in sync (the daemon also stores a root-only copy for boot).
+    @Published private(set) var pairing: Pairing? = AppModel.loadPairing()
+    static let pairingKeyFile = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("HeadLink/pairing-key")
     private let gazeTest = GazeTestController()
     /// True while the pointing test window is open: tracking must run regardless of
     /// the profile's targetBundleID (the test window, not the game, is frontmost).
@@ -50,6 +63,11 @@ final class AppModel: ObservableObject {
     private var pollTimer: Timer?
     /// The daemon may restart (reinstall, crash): resend the profile when it comes back.
     private var wasReachable = false
+    /// SwiftUI rebuilds the menu whenever `status` changes, which closes an open submenu.
+    /// Polling goes on while the menu is open (the daemon's watchdog needs it), so hold the
+    /// updates back until the menu closes.
+    private var openMenus = 0
+    private var heldStatus: ControlStatus??
 
     init() {
         selectedProfile = UserDefaults.standard.string(forKey: "profile")
@@ -67,16 +85,87 @@ final class AppModel: ObservableObject {
         }
         buttons.start()
 
+        // Physical mouse in use -> the daemon holds output for `mouseSuspend` seconds.
+        // Not during the pointing test: its cursor is driven by the head.
+        mouse.onActivity = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.settings.mouseSuspend > 0, !self.testing else { return }
+                self.send(.mouseActivity)
+            }
+        }
+        mouseWatching = mouse.start()
+
+        // React to app switches at once; the poll below only repeats the state every 0.5 s.
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.updateActive() }
         }
 
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // Count open menus (submenus may post their own begin/end) to hold status updates.
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.openMenus += 1 }
+        }
+        center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.menuClosed() }
+        }
+
+        // Common modes: keep polling while the menu is open, or the daemon's watchdog
+        // would take the silence for a dead app and stop output.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
         poll()
+    }
+
+    // MARK: - Pairing
+
+    static func loadPairing() -> Pairing? {
+        (try? String(contentsOf: pairingKeyFile, encoding: .utf8))
+            .flatMap { Pairing(base64: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    var pairingPayload: String? {
+        pairing?.payload(macName: Host.current().localizedName ?? "Mac")
+    }
+
+    var pairingSummary: String {
+        guard let pairing else { return "Pairing off" }
+        let inUse = status?.pairingID == pairing.fingerprint
+        return "Key \(pairing.fingerprint) · " + (inUse ? "active in HeadLink service" : "waiting for HeadLink service")
+    }
+
+    func openPairing() { pairingWindow.show(model: self) }
+
+    func newPairingKey() { setPairing(Pairing.generate()) }
+
+    func unpair() { setPairing(nil) }
+
+    private func setPairing(_ new: Pairing?) {
+        do {
+            let fm = FileManager.default
+            try fm.createDirectory(at: Self.pairingKeyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let new {
+                guard fm.createFile(atPath: Self.pairingKeyFile.path, contents: Data(new.base64.utf8),
+                                    attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+            } else if fm.fileExists(atPath: Self.pairingKeyFile.path) {
+                try fm.removeItem(at: Self.pairingKeyFile)
+            }
+        } catch {
+            message = "Pairing key: \(error.localizedDescription)"
+            return
+        }
+        pairing = new
+        send(.pair(key: new?.base64))
+    }
+
+    /// The daemon restarted, or its key differs (e.g. after a reinstall): hand it ours.
+    private func syncPairing(_ status: ControlStatus) {
+        guard status.pairingID != pairing?.fingerprint else { return }
+        send(.pair(key: pairing?.base64))
     }
 
     // MARK: - Status text
@@ -89,14 +178,22 @@ final class AppModel: ObservableObject {
         if status.recording { return "Recording trace…" }
         if status.paused { return "Paused" }
         if !status.active { return "Waiting for game" }
+        if status.suspended { return "Mouse in use" }
         if status.precise { return "Precision mode" }
         return status.receiving ? "Tracking" : "No data from iPhone"
+    }
+
+    /// Shown in the menu while a profile wants `mouseSuspend` but the mice cannot be read.
+    var mouseWatchProblem: String? {
+        guard settings.mouseSuspend > 0, !mouseWatching else { return nil }
+        return "Mouse pause is off: allow HeadLink in Privacy & Security › Input Monitoring, then relaunch"
     }
 
     var iconName: String {
         guard let status, status.engineRunning, status.error == nil else { return "exclamationmark.triangle" }
         if status.paused { return "pause.circle" }
         if status.precise { return "scope" }
+        if status.suspended { return "cursorarrow" }
         return status.receiving ? "eye" : "eye.slash"
     }
 
@@ -136,8 +233,8 @@ final class AppModel: ObservableObject {
 
     func recenter() {
         // Read the eyes before the daemon recenters; after recenter this pose is head (0, 0)
-        // and the user is looking at the screen center.
-        if let model = gazeCalibration {
+        // and the user is looking at the screen center. Only for profiles that use gaze snap.
+        if settings.gazeButton != nil, let model = gazeCalibration {
             client.send(.status) { [weak self] status in
                 Task { @MainActor in
                     guard let self, let status, let g = self.rawGaze(status, model: model, headOverride: (0, 0)) else { return }
@@ -147,7 +244,6 @@ final class AppModel: ObservableObject {
                                                 : max(abs(bias.x), abs(bias.y))
                     if jump > 0.2 {
                         self.message = String(format: "Recenter: gaze reading ignored (jump %.2f, blink?)", jump)
-                        NSSound(named: "Funk")?.play()
                         return
                     }
                     self.gazeBias = bias
@@ -321,6 +417,11 @@ final class AppModel: ObservableObject {
             selectedProfile = name
             message = nil
             send(.load(profile: name, json: json))
+            if settings.mouseSuspend > 0, !mouseWatching, !askedForMouseAccess {
+                // Reading mice that also expose keys needs Input Monitoring; this shows the system prompt once.
+                askedForMouseAccess = true
+                IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            }
             updateActive()
         } catch {
             message = "\(name).json: \(error.localizedDescription)"
@@ -360,8 +461,8 @@ final class AppModel: ObservableObject {
             preciseHeld = pressed
             send(.precise(pressed))
         }
-        if pressed, settings.recenterButton?.matches(device: device, button: button) == true {
-            recenter()
+        if settings.recenterButton?.matches(device: device, button: button) == true {
+            recenterButtonChanged(pressed: pressed)
         }
         if pressed, settings.pauseButton?.matches(device: device, button: button) == true {
             togglePause()
@@ -371,32 +472,84 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Only move the camera while the game client is frontmost (if the profile names one).
-    private func updateActive() {
-        if testing { send(.active(true)); return }
-        guard let target = settings.targetBundleID else {
-            send(.active(true))
+    /// Recenter button: short press (released within `longPress`) recenters on release;
+    /// held that long it toggles head zoom instead (profiles with zoom only).
+    private var recenterPress: UUID?
+    private let longPress: TimeInterval = 0.5
+
+    private func recenterButtonChanged(pressed: Bool) {
+        guard settings.zoom?.enabled == true else {
+            if pressed { recenter() }
             return
         }
-        send(.active(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == target))
+        if pressed {
+            let id = UUID()
+            recenterPress = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + longPress) { [weak self] in
+                guard let self, self.recenterPress == id else { return }
+                self.recenterPress = nil
+                self.toggleZoom()
+            }
+        } else if recenterPress != nil {
+            recenterPress = nil
+            recenter()
+        }
     }
 
+    func toggleZoom() {
+        client.send(.zoom(nil)) { [weak self] status in
+            Task { @MainActor in
+                guard let self, let status else { return }
+                self.publish(status)
+                // Quiet cue: brighter for on, softer for off.
+                let sound = NSSound(named: status.zoomOn == true ? "Tink" : "Pop")
+                sound?.volume = 0.3
+                sound?.play()
+            }
+        }
+    }
+
+    /// Only move the camera while the game client is frontmost (if the profile names one).
+    private var wantsActive: Bool {
+        if testing { return true }
+        guard let target = settings.targetBundleID else { return true }
+        return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == target
+    }
+
+    private func updateActive() {
+        send(.active(wantsActive))
+    }
+
+    /// Doubles as the heartbeat for the daemon's watchdog, and repeats `active` so a lost
+    /// or reordered datagram heals within one poll. Plain status until the daemon has our profile.
     private func poll() {
-        client.send(.status) { [weak self] status in
+        client.send(wasReachable ? .active(wantsActive) : .status) { [weak self] status in
             Task { @MainActor in
                 guard let self else { return }
                 let reachable = status != nil
                 if reachable && !self.wasReachable { self.loadSelectedProfile() }
                 self.wasReachable = reachable
-                self.status = status
+                self.publish(status)
+                if let status { self.syncPairing(status) }
             }
         }
+    }
+
+    private func publish(_ new: ControlStatus?) {
+        if openMenus > 0 { heldStatus = .some(new) } else { status = new }
+    }
+
+    private func menuClosed() {
+        openMenus = max(0, openMenus - 1)
+        guard openMenus == 0, let held = heldStatus else { return }
+        heldStatus = nil
+        status = held
     }
 
     private func send(_ command: ControlCommand) {
         client.send(command) { [weak self] status in
             Task { @MainActor in
-                if let status { self?.status = status }
+                if let status { self?.publish(status) }
             }
         }
     }

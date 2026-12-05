@@ -23,9 +23,16 @@ public final class Engine {
     private var yawAccela: AccelaFilter
     private var pitchAccela: AccelaFilter
     private var mapper: Mapper
+    private var zoom: ZoomMapper?
+    private var recenterUsages: [UInt16] = []
+    private var zoomOn = true
     private let mouse = MouseOutput()
     private var paused = false
     private var active = true
+    /// Physical mouse in use: no output until this time (see `Settings.mouseSuspend`).
+    private var suspendedUntil = 0.0
+    /// Output was live on the previous packet; coming back from a hold glides.
+    private var wasEmitting = true
     private var lastSender: String?
     private var lastLogTime = 0.0
 
@@ -57,16 +64,26 @@ public final class Engine {
     private var buttonHeld = false
     /// Glide to apply on the next packet (set when precision mode ends).
     private var pendingGlide: Double?
+    /// Out-of-order or duplicate packets dropped (see `handle`).
+    private var staleDropped = 0
+    /// A capture time this far behind the last one means a new sender clock, not reordering.
+    static let senderClockReset = 1.0
 
-    public init(settings: Settings, dryRun: Bool = false) {
+    /// Paired phone key (see `Pairing`); nil = accept unsigned packets (any opentrack sender).
+    public let pairing: Pairing?
+
+    public init(settings: Settings, dryRun: Bool = false, pairing: Pairing? = nil) {
         self.settings = settings
         self.dryRun = dryRun
+        self.pairing = pairing
         yawFilter = OneEuroFilter(minCutoff: settings.filterMinCutoff, beta: settings.filterBeta)
         pitchFilter = OneEuroFilter(minCutoff: settings.filterMinCutoff, beta: settings.filterBeta)
         lead = LeadPredictor(maxLead: settings.leadTime)
         yawAccela = AccelaFilter(threshold: settings.yaw.smoothing ?? 0, maxTime: settings.smoothingTime)
         pitchAccela = AccelaFilter(threshold: settings.pitch.smoothing ?? 0, maxTime: settings.smoothingTime)
         mapper = Mapper(settings: settings)
+        if let z = settings.zoom, z.enabled { zoom = ZoomMapper(settings: z) }
+        recenterUsages = settings.recenterKeys.compactMap { KeyNames.usage($0) }
         interpX = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         interpY = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         limiter = SpeedLimiter(maxSpeed: settings.maxSpeed)
@@ -83,9 +100,15 @@ public final class Engine {
             }
             log?("virtual HID mouse ready")
             if settings.holdMouseButton != nil { mouse.setButtons(0) }
+            let unknown = settings.recenterKeys.filter { KeyNames.usage($0) == nil }
+            if !unknown.isEmpty { log?("unknown recenterKeys ignored: \(unknown.joined(separator: " "))") }
+            if !settings.recenterKeys.isEmpty {
+                log?(mouse.enableKeyboard() ? "virtual keyboard ready" : "virtual keyboard not ready")
+            }
         }
         let receiver = try UDPReceiver(port: settings.port, queue: queue,
-                                       allowedSender: settings.allowedSender) { [weak self] pose, sender in
+                                       allowedSender: settings.allowedSender,
+                                       pairing: pairing, advertise: true) { [weak self] pose, sender in
             self?.lastSender = sender
             self?.handle(pose)
         }
@@ -118,12 +141,17 @@ public final class Engine {
         public var paused: Bool
         public var precise: Bool
         public var active: Bool
+        public var suspended: Bool
         public var receiving: Bool
         public var sender: String?
         public var eyeYaw: Double?
         public var eyePitch: Double?
         public var headYaw: Double
         public var headPitch: Double
+        /// nil when the profile has no zoom.
+        public var zoomOn: Bool?
+        /// Why the last packet or sender was refused, if that happened in the last 10 s.
+        public var rejected: String?
     }
 
     /// Gaze snap: smooth camera shift by (dx, dy) counts on top of the head mapping.
@@ -142,10 +170,13 @@ public final class Engine {
             let recent = eyeSamples.filter { now - $0.time < 0.3 }
             func median(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.sorted()[v.count / 2] }
             return Status(paused: paused, precise: mapper.isPrecise, active: active,
+                          suspended: now < suspendedUntil,
                           receiving: lastPacketTime.map { now - $0 < 0.5 } ?? false,
                           sender: lastSender,
                           eyeYaw: median(recent.map(\.yaw)), eyePitch: median(recent.map(\.pitch)),
-                          headYaw: mapper.headOffset.yaw, headPitch: mapper.headOffset.pitch)
+                          headYaw: mapper.headOffset.yaw, headPitch: mapper.headOffset.pitch,
+                          zoomOn: zoom == nil ? nil : zoomOn,
+                          rejected: receiver?.lastRejection.flatMap { now - $0.time < 10 ? $0.reason : nil })
         }
     }
 
@@ -156,6 +187,7 @@ public final class Engine {
 
     public func setPaused(_ on: Bool) {
         queue.async {
+            guard on != self.paused else { return }
             self.paused = on
             self.log?(on ? "paused" : "resumed")
         }
@@ -169,10 +201,32 @@ public final class Engine {
         }
     }
 
+    /// The user touched the physical mouse: hold output for `mouseSuspend` seconds from now.
+    public func mouseActivity() {
+        queue.async {
+            guard self.settings.mouseSuspend > 0 else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now >= self.suspendedUntil { self.log?("mouse in use: suspended") }
+            self.suspendedUntil = now + self.settings.mouseSuspend
+        }
+    }
+
+    /// Head-distance zoom on/off. Turning it on re-zeroes at the current distance (no jump).
+    public func setZoomEnabled(_ on: Bool) {
+        queue.async {
+            guard on != self.zoomOn else { return }
+            self.zoomOn = on
+            if on { self.zoom?.recenter(now: ProcessInfo.processInfo.systemUptime) }
+            if self.zoom != nil { self.log?(on ? "zoom on" : "zoom off") }
+        }
+    }
+
     public func recenter() {
         queue.async {
             self.mapper.recenter()
+            self.zoom?.recenter(now: ProcessInfo.processInfo.systemUptime)
             self.log?("recentered")
+            self.tapRecenterKeys()
         }
     }
 
@@ -197,6 +251,17 @@ public final class Engine {
     private func handle(_ pose: Pose) {
         let now = ProcessInfo.processInfo.systemUptime
 
+        // UDP may reorder or duplicate: a pose not newer than the last one would rewind the
+        // filters' clocks (they pass such samples through unfiltered). Drop it. A jump back of
+        // more than a second is a restarted sender clock (phone reboot, another phone): handled
+        // as a tracking gap below.
+        if let capture = pose.captureTime, let lastCapture = lastCaptureTime,
+           capture <= lastCapture, lastCapture - capture < Self.senderClockReset {
+            staleDropped += 1
+            if trace { log?(String(format: "stale packet dropped (%.1f ms old)", (lastCapture - capture) * 1000)) }
+            return
+        }
+
         // Tracking gap (face lost, Wi-Fi hiccup): the filters would treat a 1 s jump
         // as one step and pass it straight through. Restart them and glide instead.
         var glide = pendingGlide
@@ -207,15 +272,18 @@ public final class Engine {
             if let capture = pose.captureTime, let lastCapture = lastCaptureTime { return capture - lastCapture }
             return lastPacketTime.map { now - $0 }
         }()
-        let isGap = (gapLength ?? 0) > 0.1
+        // Backward = the sender's clock restarted: restart filters and clock offset as well.
+        let isGap = (gapLength ?? 0) > 0.1 || (gapLength ?? 0) < 0
         if isGap, let gapLength {
             yawFilter.reset()
             pitchFilter.reset()
             yawAccela.reset()
             pitchAccela.reset()
             lead.reset()
+            zoom?.resetFilter()
             glide = settings.gapGlide
-            log?(String(format: "tracking gap %.0f ms", gapLength * 1000))
+            log?(gapLength < 0 ? "sender clock restarted"
+                               : String(format: "tracking gap %.0f ms", gapLength * 1000))
         }
         lastPacketTime = now
         if let eyeYaw = pose.eyeYaw, let eyePitch = pose.eyePitch {
@@ -249,8 +317,15 @@ public final class Engine {
         let (yaw, pitch) = lead.predict(yaw: smoothedYaw, pitch: smoothedPitch, time: sampleTime,
                                         enabled: !mapper.isPrecise)
 
-        let emit = !paused && active && isTargetFrontmost()
+        let emit = canEmit(now: now)
+        // Back from pause / suspend / another app: the head moved meanwhile, the camera did not.
+        if emit && !wasEmitting { glide = settings.gapGlide }
+        wasEmitting = emit
         let delta = mapper.update(yaw: yaw, pitch: pitch, emit: emit, time: sampleTime)
+        if let distance = ZoomMapper.distance(x: pose.x, y: pose.y, z: pose.z) {
+            zoom?.update(distance: distance, time: sampleTime)
+        }
+        if outputTimer == nil { sendZoom(now: now, emit: emit) }
 
         if trace {
             log?(String(format: "trace t %.4f raw %+.2f %+.2f filt %+.2f %+.2f dx %d dy %d cap %.4f eye %+.2f %+.2f",
@@ -284,7 +359,7 @@ public final class Engine {
     private func updateHeldButton(now: Double) {
         guard settings.holdMouseButton != nil else { return }
         let receiving = lastPacketTime.map { now - $0 < 0.5 } ?? false
-        setButtonHeld(!paused && active && isTargetFrontmost() && receiving)
+        setButtonHeld(canEmit(now: now) && receiving)
     }
 
     private func setButtonHeld(_ on: Bool) {
@@ -312,6 +387,24 @@ public final class Engine {
         updateHeldButton(now: now)
         let limited = limiter.step(dx: interpX.tick(now: now), dy: interpY.tick(now: now), now: now)
         send(dx: limited.dx, dy: limited.dy, now: now)
+        sendZoom(now: now, emit: canEmit(now: now))
+    }
+
+    /// The game's own view reset keys (queue). Not while output is held, so keys never
+    /// land in another app.
+    private func tapRecenterKeys() {
+        guard !recenterUsages.isEmpty, canEmit(now: ProcessInfo.processInfo.systemUptime) else { return }
+        log?("recenter keys \(settings.recenterKeys.joined(separator: " "))")
+        if !dryRun { mouse.tapKeys(recenterUsages) }
+    }
+
+    /// Wheel steps toward the head-distance zoom target (queue).
+    private func sendZoom(now: Double, emit: Bool) {
+        guard zoomOn, let steps = zoom?.step(now: now, emit: emit), steps != 0 else { return }
+        if trace || dryRun {
+            log?("zoom \(steps > 0 ? "in" : "out") \(abs(steps)) (wheel \(zoom?.sent ?? 0))")
+        }
+        if !dryRun { mouse.scroll(steps) }
     }
 
     private func send(dx: Int, dy: Int, now: Double) {
@@ -324,6 +417,10 @@ public final class Engine {
         } else {
             mouse.move(dx: dx, dy: dy)
         }
+    }
+
+    private func canEmit(now: Double) -> Bool {
+        !paused && active && now >= suspendedUntil && isTargetFrontmost()
     }
 
     private func isTargetFrontmost() -> Bool {

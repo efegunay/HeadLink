@@ -101,7 +101,51 @@ public struct Settings: Codable, Sendable {
     /// the target app is not frontmost, or when no pose arrived for 0.5 s. nil = off.
     public var holdMouseButton: Int? = nil
 
-    /// If set, pose packets from other IPs are ignored (e.g. "192.168.1.115").
+    /// Seconds tracking stays suspended (and `holdMouseButton` released) after the physical
+    /// mouse was last used, so cockpit controls can be clicked. Watched by the menu bar app. 0 = off.
+    public var mouseSuspend: Double = 0
+
+    /// Keys tapped on the virtual keyboard at every recenter, so the game resets its own view
+    /// too (DCS: ["keypad_5", "keypad_enter"] = View Center + Zoom normal). Names: `KeyNames`.
+    /// Only sent while output is allowed (target app frontmost, not paused). Empty = off.
+    public var recenterKeys: [String] = []
+
+    /// Head distance -> mouse wheel zoom (lean in = zoom in). nil = off. See `ZoomMapper`.
+    public var zoom: Zoom? = nil
+
+    public struct Zoom: Codable, Sendable {
+        public var enabled = true
+        /// Wheel steps per cm of head movement beyond the deadzone.
+        public var gain: Double = 1
+        /// Centimeters around the recenter distance that are ignored.
+        public var deadzone: Double = 1.5
+        /// true = leaning in zooms out.
+        public var invert = false
+        /// Wheel steps per second at most (games may drop steps sent faster); 0 = no cap.
+        public var maxStepsPerSecond: Double = 20
+        /// Max wheel steps per side from the recenter zoom; nil = no limit.
+        public var limit: Double? = nil
+
+        public init() {}
+
+        private enum CodingKeys: String, CodingKey {
+            case enabled, gain, deadzone, invert, maxStepsPerSecond, limit
+        }
+
+        /// Missing keys keep their defaults.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Zoom()
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+            gain = try c.decodeIfPresent(Double.self, forKey: .gain) ?? d.gain
+            deadzone = try c.decodeIfPresent(Double.self, forKey: .deadzone) ?? d.deadzone
+            invert = try c.decodeIfPresent(Bool.self, forKey: .invert) ?? d.invert
+            maxStepsPerSecond = try c.decodeIfPresent(Double.self, forKey: .maxStepsPerSecond) ?? d.maxStepsPerSecond
+            limit = try c.decodeIfPresent(Double.self, forKey: .limit) ?? d.limit
+        }
+    }
+
+    /// If set, pose packets from other IPs are ignored (e.g. "192.168.1.50").
     public var allowedSender: String? = nil
 
     /// If set, mouse output is sent only while this app is frontmost (e.g. the GFN client).
@@ -111,7 +155,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -146,6 +190,9 @@ public struct Settings: Codable, Sendable {
         gazeCountsPerScreen = try c.decodeIfPresent(Double.self, forKey: .gazeCountsPerScreen) ?? d.gazeCountsPerScreen
         screenVisualWidth = try c.decodeIfPresent(Double.self, forKey: .screenVisualWidth) ?? d.screenVisualWidth
         holdMouseButton = try c.decodeIfPresent(Int.self, forKey: .holdMouseButton) ?? d.holdMouseButton
+        mouseSuspend = try c.decodeIfPresent(Double.self, forKey: .mouseSuspend) ?? d.mouseSuspend
+        recenterKeys = try c.decodeIfPresent([String].self, forKey: .recenterKeys) ?? d.recenterKeys
+        zoom = try c.decodeIfPresent(Zoom.self, forKey: .zoom) ?? d.zoom
         allowedSender = try c.decodeIfPresent(String.self, forKey: .allowedSender) ?? d.allowedSender
         targetBundleID = try c.decodeIfPresent(String.self, forKey: .targetBundleID) ?? d.targetBundleID
     }
