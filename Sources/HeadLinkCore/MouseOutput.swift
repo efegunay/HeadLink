@@ -3,7 +3,7 @@ import VirtualHIDBridge
 
 /// Relative mouse motion through Karabiner's virtual HID pointing device.
 /// GFN ignores synthetic CGEvents but accepts this (verified 2026-11-16).
-/// Requires root and Karabiner-DriverKit-VirtualHIDDevice (installed with Karabiner-Elements).
+/// Requires root and Karabiner-DriverKit-VirtualHIDDevice (install.sh installs it, or Karabiner-Elements provides it).
 public final class MouseOutput {
     public init() {}
 

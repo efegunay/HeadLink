@@ -238,6 +238,9 @@ final class Daemon {
             s.headPitch = e.headPitch
             s.zoomOn = e.zoomOn.map { _ in zoomOn }
             s.rejected = e.rejected
+            s.playoutDelay = e.playoutDelay
+            s.networkJitter = e.networkJitter
+            s.autoPlayout = engine.settings.autoPlayout
         }
         return s
     }

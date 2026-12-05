@@ -15,6 +15,9 @@ final class AppModel: ObservableObject {
     /// Seconds left before a trace recording starts (shown in the menu bar).
     @Published private(set) var countdown: Int?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// Newer release on GitHub than this app (checked at launch and once a day), or nil.
+    @Published private(set) var availableUpdate: UpdateCheck.Release?
+    private var updateTask: Task<Void, Never>?
 
     static let profilesDirectory = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -29,7 +32,11 @@ final class AppModel: ObservableObject {
     private var askedForMouseAccess = false
     private var settings = Settings()
     private let pointingTest = PointingTestController()
-    private let pairingWindow = PairingController()
+    private let mainWindow = MainWindowController()
+    @Published var mainTab: MainTab = .status
+    /// Slider values when the tuning window opened ("Undo Changes").
+    private(set) var tuningAtOpen = Tuning(settings: Settings())
+    private var tuningTask: Task<Void, Never>?
 
     /// Phone pairing key (see `Pairing`); nil = pairing off. The app owns it and keeps the
     /// daemon in sync (the daemon also stores a root-only copy for boot).
@@ -71,6 +78,7 @@ final class AppModel: ObservableObject {
 
     init() {
         selectedProfile = UserDefaults.standard.string(forKey: "profile")
+        Self.installDefaultProfiles()
         refreshProfiles()
 
         hotkeys.register(keyCode: kVK_ANSI_C, modifiers: controlKey | optionKey) { [weak self] in
@@ -119,6 +127,31 @@ final class AppModel: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
         poll()
+
+        updateTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.checkForUpdate()
+                try? await Task.sleep(nanoseconds: 24 * 3600 * 1_000_000_000)
+            }
+        }
+    }
+
+    // MARK: - Updates
+
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    /// Asks GitHub for the latest release; any failure (offline, no release yet) is silent.
+    func checkForUpdate() async {
+        let repo = Bundle.main.object(forInfoDictionaryKey: "HeadLinkUpdateRepo") as? String
+            ?? UpdateCheck.defaultRepository
+        guard let release = await UpdateCheck.latestRelease(repository: repo) else { return }
+        availableUpdate = UpdateCheck.isNewer(release.version, than: Self.appVersion) ? release : nil
+    }
+
+    func openUpdate() {
+        if let page = availableUpdate?.page { NSWorkspace.shared.open(page) }
     }
 
     // MARK: - Pairing
@@ -138,7 +171,54 @@ final class AppModel: ObservableObject {
         return "Key \(pairing.fingerprint) · " + (inUse ? "active in HeadLink service" : "waiting for HeadLink service")
     }
 
-    func openPairing() { pairingWindow.show(model: self) }
+    func openMainWindow(tab: MainTab? = nil) {
+        if let tab { mainTab = tab }
+        mainWindow.show(model: self)
+    }
+
+    func openPairing() { openMainWindow(tab: .iPhone) }
+
+    // MARK: - Tuning
+
+    var tuning: Tuning { Tuning(settings: settings) }
+
+    func openTuning() { openMainWindow(tab: .tuning) }
+
+    /// Tuning tab shown: remember the values for "Undo Changes".
+    func beginTuning() { tuningAtOpen = tuning }
+
+    /// Slider moved: save shortly after it stops, so dragging does not rewrite the file 60 times a second.
+    func scheduleTuning(_ new: Tuning) {
+        tuningTask?.cancel()
+        tuningTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.applyTuning(new)
+        }
+    }
+
+    private func applyTuning(_ new: Tuning) {
+        guard let name = selectedProfile, new != tuning else { return }
+        let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
+        do {
+            let data = try Tuning.apply(new, to: Data(contentsOf: url), fallback: settings)
+            try data.write(to: url, options: .atomic)
+            loadSelectedProfile()
+        } catch {
+            message = "\(name).json: \(error.localizedDescription)"
+        }
+    }
+
+    /// Jitter buffer line for the menu and the tuning window.
+    var networkSummary: String {
+        guard let status, status.receiving else { return "Network: no data" }
+        guard let delay = status.playoutDelay else { return "Network buffer: off" }
+        let mode = status.autoPlayout == true ? "auto" : "fixed"
+        if let jitter = status.networkJitter {
+            return String(format: "Network: jitter %.0f ms, buffer %.0f ms (%@)", jitter * 1000, delay * 1000, mode)
+        }
+        return String(format: "Network: buffer %.0f ms (%@, measuring…)", delay * 1000, mode)
+    }
 
     func newPairingKey() { setPairing(Pairing.generate()) }
 
@@ -434,6 +514,116 @@ final class AppModel: ObservableObject {
         profiles = files.filter { $0.pathExtension == "json" }
             .map { $0.deletingPathExtension().lastPathComponent }
             .sorted()
+    }
+
+    // MARK: - Profile management
+
+    /// A running app the user can pick as a profile's game (`targetBundleID`).
+    struct AppChoice: Hashable {
+        var name: String
+        var bundleID: String
+    }
+
+    /// Regular (Dock) apps running now, for the "Game app" picker.
+    static func runningApps() -> [AppChoice] {
+        let own = Bundle.main.bundleIdentifier
+        let apps = NSWorkspace.shared.runningApplications.compactMap { app -> AppChoice? in
+            guard app.activationPolicy == .regular, let id = app.bundleIdentifier, id != own else { return nil }
+            return AppChoice(name: app.localizedName ?? id, bundleID: id)
+        }
+        return Array(Set(apps)).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Display name for a bundle ID (running or installed app), falling back to the ID.
+    static func appName(for bundleID: String) -> String {
+        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = app.localizedName { return name }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        return bundleID
+    }
+
+    var targetBundleID: String? { settings.targetBundleID }
+
+    /// Creates a profile from an existing one (or the defaults) and selects it.
+    /// Returns an error message, or nil on success.
+    func createProfile(name rawName: String, basedOn base: String?, bundleID: String?) -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        guard !name.isEmpty, !name.hasPrefix(".") else { return "Enter a name." }
+        guard !profiles.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+            return "A profile named \(name) already exists."
+        }
+        let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
+        do {
+            try FileManager.default.createDirectory(at: Self.profilesDirectory, withIntermediateDirectories: true)
+            var root: [String: Any]
+            if let base {
+                let data = try Data(contentsOf: Self.profilesDirectory.appendingPathComponent("\(base).json"))
+                root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            } else {
+                root = try JSONSerialization.jsonObject(with: Data(HeadLinkCore.Settings().jsonString().utf8)) as? [String: Any] ?? [:]
+            }
+            root["targetBundleID"] = bundleID
+            let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .withoutOverwriting)
+        } catch {
+            return error.localizedDescription
+        }
+        refreshProfiles()
+        select(name)
+        return nil
+    }
+
+    /// Sets which app the current profile tracks in (nil = any app).
+    func setTargetApp(_ bundleID: String?) {
+        editSelectedProfile { $0["targetBundleID"] = bundleID }
+    }
+
+    /// Moves the current profile to the Trash and selects another one.
+    func deleteSelectedProfile() {
+        guard let name = selectedProfile else { return }
+        let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            message = "\(name).json: \(error.localizedDescription)"
+            return
+        }
+        refreshProfiles()
+        selectedProfile = nil
+        if let first = profiles.first { select(first) } else { UserDefaults.standard.removeObject(forKey: "profile") }
+    }
+
+    /// Changes keys of the current profile's JSON, keeping the rest, then reloads it.
+    private func editSelectedProfile(_ change: (inout [String: Any]) -> Void) {
+        guard let name = selectedProfile else { return }
+        let url = Self.profilesDirectory.appendingPathComponent("\(name).json")
+        do {
+            var root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
+            change(&root)
+            let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
+            loadSelectedProfile()
+        } catch {
+            message = "\(name).json: \(error.localizedDescription)"
+        }
+    }
+
+    /// First launch (e.g. after the installer package): copy the bundled profiles into the user's
+    /// profiles folder. Only when that folder does not exist yet, so deleted profiles stay deleted.
+    static func installDefaultProfiles() {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: profilesDirectory.path),
+              let bundled = Bundle.main.url(forResource: "profiles", withExtension: nil),
+              let files = try? fm.contentsOfDirectory(at: bundled, includingPropertiesForKeys: nil)
+        else { return }
+        try? fm.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
+        for file in files where file.pathExtension == "json" {
+            try? fm.copyItem(at: file, to: profilesDirectory.appendingPathComponent(file.lastPathComponent))
+        }
     }
 
     func openProfilesFolder() {

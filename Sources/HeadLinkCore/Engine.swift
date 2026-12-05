@@ -57,6 +57,8 @@ public final class Engine {
         var glide: Double?
     }
     private var pending: [Pending] = []
+    /// Measures network jitter and sizes the buffer (`Settings.autoPlayout`).
+    private var playout: PlayoutEstimator
     /// Recent eye gaze samples (arrival time), for gaze snap.
     private var eyeSamples: [(time: Double, yaw: Double, pitch: Double)] = []
     private var limiter: SpeedLimiter
@@ -87,6 +89,7 @@ public final class Engine {
         interpX = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         interpY = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         limiter = SpeedLimiter(maxSpeed: settings.maxSpeed)
+        playout = PlayoutEstimator(initial: settings.playoutDelay)
         interpX.predictTime = settings.predictTime
         interpY.predictTime = settings.predictTime
     }
@@ -152,6 +155,10 @@ public final class Engine {
         public var zoomOn: Bool?
         /// Why the last packet or sender was refused, if that happened in the last 10 s.
         public var rejected: String?
+        /// Jitter buffer delay in use (s); nil when the buffer is off.
+        public var playoutDelay: Double?
+        /// Measured 95th-percentile network lateness (s); nil until measured.
+        public var networkJitter: Double?
     }
 
     /// Gaze snap: smooth camera shift by (dx, dy) counts on top of the head mapping.
@@ -176,7 +183,9 @@ public final class Engine {
                           eyeYaw: median(recent.map(\.yaw)), eyePitch: median(recent.map(\.pitch)),
                           headYaw: mapper.headOffset.yaw, headPitch: mapper.headOffset.pitch,
                           zoomOn: zoom == nil ? nil : zoomOn,
-                          rejected: receiver?.lastRejection.flatMap { now - $0.time < 10 ? $0.reason : nil })
+                          rejected: receiver?.lastRejection.flatMap { now - $0.time < 10 ? $0.reason : nil },
+                          playoutDelay: currentPlayoutDelay,
+                          networkJitter: playout.jitter)
         }
     }
 
@@ -304,6 +313,7 @@ public final class Engine {
                 clockOffset = min(offset + 0.00002, observed)
             }
             sampleTime = capture + (clockOffset ?? observed)
+            if !isGap, let offset = clockOffset { playout.add(lateness: observed - offset) }
             if let lastCapture = lastCaptureTime { sampleInterval = capture - lastCapture }
             lastCaptureTime = capture
         }
@@ -337,10 +347,10 @@ public final class Engine {
             targetX += delta.dx
             targetY += delta.dy
             let item = Pending(releaseAt: now, x: targetX, y: targetY, interval: sampleInterval, glide: glide)
-            if pose.captureTime != nil, settings.playoutDelay > 0 {
+            if pose.captureTime != nil, let delay = currentPlayoutDelay {
                 // Never earlier than now, never before an already queued item.
                 var queued = item
-                queued.releaseAt = max(now, sampleTime + settings.playoutDelay, pending.last?.releaseAt ?? 0)
+                queued.releaseAt = max(now, sampleTime + delay, pending.last?.releaseAt ?? 0)
                 pending.append(queued)
             } else {
                 release(item)
@@ -417,6 +427,12 @@ public final class Engine {
         } else {
             mouse.move(dx: dx, dy: dy)
         }
+    }
+
+    /// Jitter buffer delay (s) for the next packet; nil = buffer off.
+    private var currentPlayoutDelay: Double? {
+        guard settings.playoutDelay > 0 else { return nil }
+        return settings.autoPlayout ? playout.delay : settings.playoutDelay
     }
 
     private func canEmit(now: Double) -> Bool {

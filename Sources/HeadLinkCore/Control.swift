@@ -96,6 +96,11 @@ public struct ControlStatus: Codable, Sendable {
     public var pairingID: String?
     /// Why the last packet or sender was refused (last 10 s), e.g. an unpaired phone.
     public var rejected: String?
+    /// Jitter buffer delay in use (s) and measured network lateness (s, 95th percentile).
+    public var playoutDelay: Double?
+    public var networkJitter: Double?
+    /// The profile sizes the buffer automatically (`Settings.autoPlayout`).
+    public var autoPlayout: Bool?
 
     public init() {}
 }

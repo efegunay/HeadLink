@@ -49,6 +49,9 @@ public struct Settings: Codable, Sendable {
     /// Jitter buffer delay (s) after the phone's capture time. Covers Wi-Fi bursts so poses
     /// play back evenly; needs HeadLinkPhone's capture timestamps. 0 = off.
     public var playoutDelay: Double = 0.03
+    /// Size the jitter buffer from measured network jitter (see `PlayoutEstimator`);
+    /// `playoutDelay` is then only the starting value. false = always use `playoutDelay`.
+    public var autoPlayout: Bool = true
     /// Late-packet prediction time constant (s); 0 = off. See `Interpolator.predictTime`.
     public var predictTime: Double = 0.03
     /// Speed-dependent prediction (s): up to this much lead on fast head turns, none when
@@ -155,7 +158,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, outputSpan, outputSpring, playoutDelay, autoPlayout, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -173,6 +176,7 @@ public struct Settings: Codable, Sendable {
         outputSpan = try c.decodeIfPresent(Double.self, forKey: .outputSpan) ?? d.outputSpan
         outputSpring = try c.decodeIfPresent(Double.self, forKey: .outputSpring) ?? d.outputSpring
         playoutDelay = try c.decodeIfPresent(Double.self, forKey: .playoutDelay) ?? d.playoutDelay
+        autoPlayout = try c.decodeIfPresent(Bool.self, forKey: .autoPlayout) ?? d.autoPlayout
         predictTime = try c.decodeIfPresent(Double.self, forKey: .predictTime) ?? d.predictTime
         leadTime = try c.decodeIfPresent(Double.self, forKey: .leadTime) ?? d.leadTime
         maxSpeed = try c.decodeIfPresent(Double.self, forKey: .maxSpeed) ?? d.maxSpeed
