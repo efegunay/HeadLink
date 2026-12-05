@@ -19,6 +19,52 @@ swift build -c release --product headlink
 swift build -c release --product HeadLinkMenu
 BIN="$(swift build -c release --show-bin-path)"
 
+echo "==> Virtual HID driver"
+# HeadLink moves the camera through a virtual HID mouse (pqrs' Karabiner-DriverKit-VirtualHIDDevice,
+# public domain). Karabiner-Elements ships it; without Karabiner-Elements we install the standalone
+# driver package and run its daemon ourselves. Pinned to the version our client headers match.
+source scripts/vhid.env
+VHID_PLIST="/Library/LaunchDaemons/$VHID_LABEL.plist"
+
+if [[ -d "/Applications/Karabiner-Elements.app" ]]; then
+    echo "    Karabiner-Elements is installed: using its driver."
+    # Two driver daemons would fight over the device: drop ours if an earlier install added it.
+    if [[ -e "$VHID_PLIST" ]]; then
+        sudo launchctl bootout "system/$VHID_LABEL" 2>/dev/null || true
+        sudo rm -f "$VHID_PLIST"
+    fi
+else
+    if [[ ! -x "$VHID_DAEMON" ]]; then
+        echo "    downloading driver $VHID_VERSION"
+        PKG="$(mktemp -d)/vhid.pkg"
+        vhid_download "$PKG"
+        sudo installer -pkg "$PKG" -target /
+    fi
+    # Asks macOS to load the driver extension; the first time, macOS asks you to allow it.
+    "$VHID_MANAGER" activate || true
+    sudo tee "$VHID_PLIST" > /dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$VHID_LABEL</string>
+    <key>ProgramArguments</key>
+    <array><string>$VHID_DAEMON</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+PLIST
+    sudo chown root:wheel "$VHID_PLIST"
+    sudo chmod 644 "$VHID_PLIST"
+    sudo launchctl bootout "system/$VHID_LABEL" 2>/dev/null || true
+    sudo launchctl bootstrap system "$VHID_PLIST"
+    DRIVER_NOTE="First install: if macOS showed \"System Extension Blocked\", open System Settings >
+General > Login Items & Extensions > Driver Extensions, turn on Karabiner-DriverKit-VirtualHIDDevice,
+and restart the Mac if asked."
+fi
+
 echo "==> Installing daemon (sudo)"
 # Root-owned location: a root daemon must not run a binary the user can modify.
 sudo mkdir -p "$DAEMON_DIR"
@@ -72,25 +118,7 @@ done
 
 echo "==> Installing menu bar app"
 pkill -x HeadLink 2>/dev/null || true
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
-cp "$BIN/HeadLinkMenu" "$APP/Contents/MacOS/HeadLink"
-cat > "$APP/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key><string>HeadLink</string>
-    <key>CFBundleIdentifier</key><string>com.headlink.menu</string>
-    <key>CFBundleExecutable</key><string>HeadLink</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
-    <key>LSUIElement</key><true/>
-</dict>
-</plist>
-EOF
+scripts/bundle-app.sh "$BIN/HeadLinkMenu" "$APP"
 # A real signing identity keeps macOS privacy grants (Input Monitoring for mouseSuspend) across
 # reinstalls; ad-hoc signatures change with every build and lose them.
 IDENTITY="${HEADLINK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
@@ -99,3 +127,7 @@ open "$APP"
 
 echo
 echo "Done. HeadLink is in the menu bar. Daemon log: /Library/Logs/HeadLink.log"
+if [[ -n "${DRIVER_NOTE:-}" ]]; then
+    echo
+    echo "$DRIVER_NOTE"
+fi

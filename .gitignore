@@ -10,3 +10,4 @@ daemon-sample*.txt
 # downloaded papers (copyrighted, large); screening CSVs and notes are tracked
 research/*.pdf
 __pycache__/
+build/

@@ -1,0 +1,68 @@
+#!/bin/bash
+# Installer package, runs as root after the payload is in place. Mirrors what install.sh does
+# for a developer install: control token, the virtual HID driver daemon, the HeadLink daemon,
+# then opens the menu bar app for the logged-in user.
+SUPPORT="/Library/Application Support/HeadLink"
+LOG="/Library/Logs/HeadLink.log"
+CONSOLE_USER="$(stat -f %Su /dev/console)"
+CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || echo 0)"
+
+as_user() {
+    if [[ "$CONSOLE_UID" != 0 ]]; then
+        launchctl asuser "$CONSOLE_UID" sudo -u "$CONSOLE_USER" "$@"
+    fi
+}
+
+write_daemon() { # label, then the program and its arguments
+    local label="$1"; shift
+    local plist="/Library/LaunchDaemons/$label.plist"
+    {
+        echo '<?xml version="1.0" encoding="UTF-8"?>'
+        echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+        echo '<plist version="1.0"><dict>'
+        echo "  <key>Label</key><string>$label</string>"
+        echo '  <key>ProgramArguments</key><array>'
+        for arg in "$@"; do echo "    <string>$arg</string>"; done
+        echo '  </array>'
+        echo '  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>'
+        echo '  <key>ProcessType</key><string>Interactive</string>'
+        if [[ "$label" == com.headlink.daemon ]]; then
+            echo '  <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>1024</integer></dict>'
+            echo "  <key>StandardOutPath</key><string>$LOG</string>"
+            echo "  <key>StandardErrorPath</key><string>$LOG</string>"
+        fi
+        echo '</dict></plist>'
+    } > "$plist"
+    chown root:wheel "$plist"
+    chmod 644 "$plist"
+    launchctl bootout "system/$label" 2>/dev/null || true
+    launchctl bootstrap system "$plist"
+}
+
+# Control channel secret, readable only by the logged-in user (the menu app) and root.
+TOKEN="$SUPPORT/control-token"
+if [[ ! -s "$TOKEN" ]]; then
+    (umask 077; head -c 32 /dev/urandom | base64 > "$TOKEN")
+fi
+[[ "$CONSOLE_UID" != 0 ]] && chown "$CONSOLE_USER" "$TOKEN"
+chmod 600 "$TOKEN"
+
+# Virtual HID driver. Karabiner-Elements runs its own copy of the driver daemon; otherwise the
+# package installed the standalone driver and we run its daemon.
+VHID_LABEL="com.headlink.virtualhid-daemon"
+VHID_ROOT="/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice"
+VHID_DAEMON="$VHID_ROOT/Applications/Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Daemon"
+VHID_MANAGER="/Applications/.Karabiner-VirtualHIDDevice-Manager.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Manager"
+if [[ -d "/Applications/Karabiner-Elements.app" ]]; then
+    launchctl bootout "system/$VHID_LABEL" 2>/dev/null || true
+    rm -f "/Library/LaunchDaemons/$VHID_LABEL.plist"
+elif [[ -x "$VHID_DAEMON" ]]; then
+    # The first time, macOS asks the user to allow the driver in System Settings.
+    as_user "$VHID_MANAGER" activate || true
+    write_daemon "$VHID_LABEL" "$VHID_DAEMON"
+fi
+
+write_daemon com.headlink.daemon "$SUPPORT/headlink" daemon
+
+as_user open -a "/Applications/HeadLink.app" || true
+exit 0

@@ -166,7 +166,9 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "HeadLinkPhone-Info.plist";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = HeadLink;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "HeadLink uses the TrueDepth camera to track your head and control the game camera on your Mac.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HeadLink sends your head pose to your Mac over the local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -194,7 +196,9 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "HeadLinkPhone-Info.plist";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_CFBundleDisplayName = HeadLink;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "HeadLink uses the TrueDepth camera to track your head and control the game camera on your Mac.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HeadLink sends your head pose to your Mac over the local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

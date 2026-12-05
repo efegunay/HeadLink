@@ -1,91 +1,168 @@
 # HeadLink
 
-Head tracking for macOS games using your iPhone's Face ID camera.
+**Use your iPhone as a head tracker for Mac games.** Turn your head, and the in-game camera turns
+with you, like TrackIR, but with the Face ID camera of the phone you already own.
 
-HeadLink turns the head pose from an iPhone (ARKit face tracking) into smooth mouse-look on the Mac.
-It was built for flight and combat sims played through cloud gaming (GeForce NOW), where the usual
-TrackIR / opentrack setups are not available, but it works with any game that turns the camera with
-the mouse.
+Made for flight and combat sims on GeForce NOW (DCS World, Microsoft Flight Simulator, …), and it
+works with any game where the mouse turns the camera.
+
+## What you need
+
+- A Mac with macOS 13 (Ventura) or newer
+- An iPhone with Face ID (iPhone X or newer)
+- Both on the same Wi-Fi
+- About 10 minutes
+
+---
+
+## Setup, step by step
+
+### 1. Install HeadLink on the Mac
+
+1. Open the **Releases** section of this page (on the right) and download the latest
+   **HeadLink-x.x.x.pkg**.
+2. Double-click it and click **Continue** and **Install**. Enter your Mac password when asked.
+3. When it finishes, a small **eye icon** appears in the menu bar at the top of your screen.
+
+**The first time only:** macOS blocks the driver HeadLink uses to act as a mouse. Open
+**System Settings › General › Login Items & Extensions**, scroll to **Driver Extensions**, turn on
+**Karabiner-DriverKit-VirtualHIDDevice**, and restart the Mac if it asks.
+
+### 2. Install the HeadLink app on your iPhone
+
+1. Install **TestFlight** from the App Store. It is Apple's free app for trying apps before release.
+2. On the iPhone, open the **HeadLink TestFlight link**: <https://testflight.apple.com/join/4wA8VDY5>,
+   tap **Accept**, then **Install**.
+
+### 3. Pair the phone with the Mac
+
+1. On the Mac, click the eye icon in the menu bar and choose **Open HeadLink…**.
+2. Click **iPhone** in the sidebar. A QR code appears.
+3. On the iPhone, open HeadLink, tap **Scan Pairing Code**, and point the camera at the QR code.
+
+You only do this once.
+
+### 4. Play
+
+1. Stand the iPhone in front of you, under or beside the screen, with the front camera facing your face.
+2. In the phone app, tap **Start**.
+3. On the Mac, open **HeadLink…** › **Overview** and pick the **Game profile** for your game.
+4. Start the game, look straight at the screen, and press **⌃⌥C** (Control + Option + C) to recenter.
+5. Turn your head. The camera follows.
+
+Too fast or too slow? Open **HeadLink… › Tuning** and move the sliders while you play.
+The changes apply immediately.
+
+---
+
+## Everyday use
+
+| To… | Do this |
+| --- | --- |
+| Recenter the view | **⌃⌥C**, or the menu bar icon › Recenter |
+| Pause / resume | **⌃⌥P** |
+| Switch game | Menu bar icon › Profile |
+| Change sensitivity | HeadLink… › Tuning |
+| Add a game | HeadLink… › Overview › **New Profile…** (open the game first, then pick it as **Game app**) |
+| Update | When a new version is out, the menu shows **Update Available…**: download the new package and install it over the old one. Your profiles and pairing are kept. |
+
+Head tracking only runs while the profile's game app is in front, so it never moves your mouse
+in other apps. HeadLink also pauses for a moment whenever you touch your real mouse.
+
+## Something is not working?
+
+- **The camera does not move.**
+  Check that the phone app shows **Face: visible** and the menu bar menu says "Tracking".
+  If it says **Waiting for game**, the profile is set to a different app: in HeadLink… › Overview,
+  set **Game app** to the app you are playing in (for GeForce NOW, pick GeForce NOW).
+- **"No data from iPhone".** Make sure both devices are on the same Wi-Fi, and the phone app is
+  open and started. Some public or office networks block devices from seeing each other.
+- **"Ignored: unsigned" or "Ignored: forged".** The phone is not paired with this Mac. Pair again (step 3).
+- **"Mouse pause is off".** Open **System Settings › Privacy & Security › Input Monitoring**, turn on
+  **HeadLink**, then quit HeadLink from the menu and open it again (it is in your Applications folder).
+- **"Service not running".** Restart the Mac. If it stays, install the package again (step 1).
+- **The view drifts or shakes.** Recenter (⌃⌥C). Then raise **Smoothing** or **Dead zone** in Tuning.
+- **The phone app stopped opening.** TestFlight builds last 90 days: open TestFlight and install
+  the latest build.
+
+## Uninstall
+
+Open **Terminal** (⌘ Space, type `Terminal`, Return), paste this line and press Return:
 
 ```
-iPhone (ARKit, 60 Hz) --UDP 4242--> headlink daemon (root) --> Karabiner virtual HID mouse --> game
+zsh "/Library/Application Support/HeadLink/uninstall.sh" --remove-driver
+```
+
+Your profiles stay in `~/Library/Application Support/HeadLink`; delete that folder too if you want
+nothing left. Delete the iPhone app like any other app.
+
+---
+
+# For tinkerers
+
+How it works:
+
+```
+iPhone (ARKit, 60 Hz) --UDP 4242--> headlink daemon (root) --> virtual HID mouse --> game
                                           ^
                                           | 127.0.0.1:4244 (token-authenticated)
                                     HeadLink menu bar app (profiles, pairing, HOTAS buttons, hotkeys)
 ```
 
-## Features
+- Filtering tuned for head tracking: One Euro + Accela filters, an adaptive jitter buffer,
+  prediction, and a 250 Hz interpolator so the camera moves evenly over Wi-Fi.
+- Output through a virtual HID mouse
+  ([Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice),
+  public domain, about 2 MB, installed by `install.sh`), which games and cloud-gaming clients treat
+  as a real mouse. If [Karabiner-Elements](https://karabiner-elements.pqrs.org/) is installed, its
+  copy of the driver is used instead.
+- Phone pairing: every pose packet is signed (HMAC-SHA256) with replay protection; the phone finds
+  the Mac by Bonjour. With pairing turned off, any opentrack UDP sender (e.g. SmoothTrack) on the
+  local network is accepted.
 
-- Filtering tuned for head tracking: One Euro + Accela filters, jitter buffer, prediction,
-  and a 250 Hz interpolator so the camera moves evenly even over Wi-Fi.
-- Output through Karabiner's virtual HID mouse, which games and cloud-gaming clients treat
-  as a real mouse.
-- Per-game profiles (JSON), picked from the menu; tracking only runs while the game app is in front.
-- Recenter, pause and precision mode from keyboard hotkeys or joystick/HOTAS buttons.
-- Pauses itself while you use your real mouse (`mouseSuspend`).
-- Secure phone pairing: the Mac shows a QR code, the iPhone scans it, and every pose packet is
-  signed (HMAC-SHA256) with replay protection. The phone finds the Mac by Bonjour, no IP to type.
-- Also accepts the standard opentrack UDP format (e.g. SmoothTrack) when pairing is off.
+## Build from source
 
-## Requirements
-
-- macOS 13 or newer, Swift 5.10+ (Xcode or Command Line Tools).
-- [Karabiner-Elements](https://karabiner-elements.pqrs.org/) installed, with its
-  VirtualHIDDevice driver enabled (System Settings > General > Login Items & Extensions >
-  Driver Extensions). The vendored client headers match Karabiner v8.5.0 / driver 1.8.0.
-- An iPhone with Face ID, and Xcode to build the phone app (a free Apple ID is enough).
-- Mac and iPhone on the same local network.
-
-## Install (Mac)
+Instead of the installer package, you can build everything yourself (needs Xcode):
 
 ```sh
-git clone <this repo> HeadLink
+git clone <this repository> HeadLink
 cd HeadLink
-./install.sh
+zsh install.sh
 ```
 
-`install.sh` builds in release mode and asks for `sudo` only for the parts that need it. It:
+For the iPhone app, open `iOS/HeadLinkPhone.xcodeproj`, pick your team and a unique bundle
+identifier under Signing & Capabilities, and run it on your phone. With a free Apple ID the app
+expires after 7 days; run it again from Xcode. Releases are made with `scripts/make-pkg.sh` and
+`scripts/ios-release.sh` (see [RELEASING.md](RELEASING.md)).
 
+## What install.sh does
+
+It builds in release mode and asks for `sudo` only for the parts that need it:
+
+- installs the virtual HID driver if needed, and a LaunchDaemon that runs the driver's daemon;
 - installs the engine as a root LaunchDaemon (`/Library/Application Support/HeadLink/headlink`),
-  because Karabiner's virtual HID device needs root;
+  because the virtual HID device only accepts root clients;
 - creates a random control token (`/Library/Application Support/HeadLink/control-token`, readable
   only by you and root) so that only your menu bar app can command the daemon;
 - copies the profiles from `configs/` to `~/Library/Application Support/HeadLink/profiles`
-  (existing ones are kept; use `./install.sh --overwrite-profiles` to replace them);
-- installs and opens `~/Applications/HeadLink.app` (menu bar).
+  (existing ones are kept; `--overwrite-profiles` replaces them);
+- installs and opens `~/Applications/HeadLink.app`.
 
-Re-run `./install.sh` after changing engine code. If you have an Apple Development certificate it
-is used to sign the app, so macOS keeps its Input Monitoring permission across reinstalls; set
-`HEADLINK_SIGN_IDENTITY` to choose another identity. `./uninstall.sh` removes everything except
-your profiles. The daemon log is `/Library/Logs/HeadLink.log`.
+Re-run it after changing engine code. With an Apple Development certificate the app is signed with
+it, so macOS keeps its Input Monitoring permission across reinstalls (`HEADLINK_SIGN_IDENTITY`
+picks another identity). The daemon log is `/Library/Logs/HeadLink.log`.
 
-## Install (iPhone)
+## Network timing
 
-1. Open `iOS/HeadLinkPhone.xcodeproj` in Xcode.
-2. In Signing & Capabilities, choose your own team and change the bundle identifier to something
-   unique (e.g. `com.yourname.HeadLinkPhone`).
-3. Connect the iPhone and Run.
-
-## Pairing
-
-1. On the Mac, choose **Pair iPhone…** in the HeadLink menu. A QR code appears.
-2. In the phone app, tap **Scan Pairing Code** (or copy the code on the Mac and use **Paste Pairing Code**). Leave the Mac IP field empty: the phone finds
-   the Mac by Bonjour.
-3. The menu shows the pose stream once the first signed packet arrives. If packets are refused,
-   the menu shows why (e.g. "Ignored: unsigned").
-
-Once paired, the Mac accepts only packets signed with that key. **New Key** invalidates the old
-phone; **Turn Off** goes back to accepting unsigned packets from your local network
-(for opentrack/SmoothTrack).
-
-## Use
-
-- Put the phone in front of you, looking at your face, and open the app.
-- Recenter with ⌃⌥C (or the `recenterButton` on your joystick), pause with ⌃⌥P.
-- Pick or edit profiles from the menu. Each profile can set `targetBundleID` so it only moves the
-  mouse while that app is in front (the bundled profiles target the GeForce NOW app).
+HeadLink measures how unevenly packets arrive over your Wi-Fi and sizes its jitter buffer to match
+(`autoPlayout`, on by default). The menu shows the result, e.g. "Network: jitter 12 ms, buffer 17 ms
+(auto)". A wired Mac and a good 5 GHz network give the smallest buffer, so the least delay.
 
 ## Profiles
+
+The bundled **DCS** profile is tuned in play. **MSFS** and **War Dogs** (`wardogs`) are
+starting points: open the game, then **HeadLink… › Tuning** and adjust speed, dead zone and
+smoothing while you play.
 
 Profiles are JSON files in `~/Library/Application Support/HeadLink/profiles`. Any key left out uses
 the default; `headlink dump-config` prints every setting with its default value. The most useful ones:
@@ -95,10 +172,11 @@ the default; `headlink dump-config` prints every setting with its default value.
 | `yaw.gain`, `pitch.gain` | Mouse counts per degree of head turn |
 | `yaw.deadzone`, `pitch.deadzone`, `exponent` | Response curve |
 | `filterMinCutoff`, `filterBeta` | One Euro filter: lower = smoother, higher beta = less lag on fast moves |
-| `playoutDelay`, `predictTime` | Jitter buffer and prediction (seconds) |
+| `autoPlayout` | Size the jitter buffer from measured network jitter (default `true`) |
+| `playoutDelay`, `predictTime` | Starting / fixed jitter buffer and late-packet prediction (seconds); `playoutDelay: 0` turns the buffer off |
 | `holdMouseButton` | Mouse button held while tracking (2 = right, for games with hold-to-look) |
 | `mouseSuspend` | Seconds to pause after you touch the real mouse |
-| `recenterButton`, `pauseButton`, `precisionButton` | Joystick buttons: `{"device": "T.Flight", "button": 3}` |
+| `recenterButton`, `pauseButton`, `precisionButton` | Joystick buttons: `{"device": "T.Flight", "button": 3}`. The bundled profiles use a Thrustmaster T.Flight HOTAS; change `device` (part of the name) and `button` for yours |
 | `recenterKeys` | Keys tapped on recenter (e.g. the game's "view center" key) |
 | `targetBundleID` | Only move the mouse while this app is frontmost |
 | `allowedSender` | Optional: accept poses only from this IP |
@@ -127,7 +205,8 @@ headlink dump-config                                 print default settings
 ## Experimental
 
 The gaze features (eye tracking calibration, gaze test window, `tools/*.py`) are experimental and
-not needed for head tracking.
+not needed for head tracking. They live in the HeadLink window under **Developer**, next to the pointing
+test and the 10 s trace recorder used for latency measurements.
 
 ## Development
 
@@ -139,7 +218,7 @@ swift test
 ## License
 
 MIT, see [LICENSE](LICENSE). Vendored third-party code is listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Privacy: [PRIVACY.md](PRIVACY.md) (no data is collected).
 
 HeadLink is not affiliated with NVIDIA, Apple, Eagle Dynamics, Microsoft or the Karabiner-Elements
 project.
