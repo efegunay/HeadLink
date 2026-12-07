@@ -10,7 +10,7 @@
     "rangeX": 45,
     "rangeY": 30
   },
-  "mouseSuspend": 1.5,
+  "mouseSuspend": 0,
   "output": "joystick",
   "outputHz": 250,
   "outputSpan": 0.017,

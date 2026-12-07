@@ -140,6 +140,7 @@ public final class Engine {
                 if mouse.start() {
                     mouseReady = true
                     log?("virtual HID mouse ready")
+                    if settings.holdMouseButton != nil { mouse.setButtons(0) }
                     if !settings.recenterKeys.isEmpty {
                         log?(mouse.enableKeyboard() ? "virtual keyboard ready" : "virtual keyboard not ready")
                     }
@@ -147,7 +148,11 @@ public final class Engine {
                     log?("virtual HID mouse not ready (\(mouse.status)): recenter keys / zoom / held button off")
                 }
             }
-        } else if !dryRun {
+        }
+        // Typos in recenterKeys are reported in either output (and in dry runs).
+        let unknownKeys = settings.recenterKeys.filter { KeyNames.usage($0) == nil }
+        if !unknownKeys.isEmpty { log?("unknown recenterKeys ignored: \(unknownKeys.joined(separator: " "))") }
+        if !dryRun && !settings.isJoystickOutput {
             guard mouse.start() else {
                 throw NSError(domain: "HeadLink", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "virtual HID mouse not ready: \(mouse.status)",
@@ -156,8 +161,6 @@ public final class Engine {
             mouseReady = true
             log?("virtual HID mouse ready")
             if settings.holdMouseButton != nil { mouse.setButtons(0) }
-            let unknown = settings.recenterKeys.filter { KeyNames.usage($0) == nil }
-            if !unknown.isEmpty { log?("unknown recenterKeys ignored: \(unknown.joined(separator: " "))") }
             if !settings.recenterKeys.isEmpty {
                 log?(mouse.enableKeyboard() ? "virtual keyboard ready" : "virtual keyboard not ready")
             }
@@ -475,8 +478,9 @@ public final class Engine {
         if trace { log?(String(format: "joy t %.4f x %d y %d", now, v.x, v.y)) }
         if dryRun {
             if changed && !trace { log?("joystick x=\(v.x) y=\(v.y)") }
-        } else if !joystick.send(x: v.x, y: v.y, now: now) {
-            lastJoy = nil // resend once the Pico is back
+        } else {
+            // Written off this queue; a lost frame is resent by the keepalive within 0.1 s.
+            joystick.submit(x: v.x, y: v.y, now: now)
         }
     }
 

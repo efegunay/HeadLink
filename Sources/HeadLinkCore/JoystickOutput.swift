@@ -12,13 +12,29 @@ import IOKit.hid
 /// The device is opened non-exclusively so GeForce NOW keeps reading it. A real
 /// Thrustmaster stick with the same VID:PID is skipped: the Pico's serial number is
 /// its 16-hex-digit board id.
-public final class JoystickOutput {
+///
+/// `submit` returns at once: IOHIDDeviceSetReport is a synchronous USB transfer, so the
+/// writes run on their own queue and a stalled Pico cannot hold up the engine (poses,
+/// recenter, mouse output). Only the newest frame is written; older ones are dropped.
+public final class JoystickOutput: @unchecked Sendable {
     public static let vendorID = 0x044F
     public static let warthogPID = 0x0402
     public static let tflightPID = 0xB68D
 
     public var log: ((String) -> Void)?
-    public private(set) var connectedName: String?
+
+    /// Guards `connectedNameValue`, `pending` and `writing` (the rest belongs to `writeQueue`).
+    private let lock = NSLock()
+    private var connectedNameValue: String?
+    private var pending: (x: Int16, y: Int16, now: Double)?
+    private var writing = false
+    private let writeQueue = DispatchQueue(label: "headlink.joystick", qos: .userInteractive)
+
+    /// Name of the connected Pico; nil while none is found. Safe from any thread.
+    public var connectedName: String? {
+        lock.lock(); defer { lock.unlock() }
+        return connectedNameValue
+    }
 
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
@@ -31,12 +47,35 @@ public final class JoystickOutput {
 
     deinit { close() }
 
-    public var isConnected: Bool { device != nil }
+    /// Queues one axis frame (values -32767...32767) and returns at once. If a write is still
+    /// in progress the frame replaces any older queued one.
+    public func submit(x: Int16, y: Int16, now: Double = ProcessInfo.processInfo.systemUptime) {
+        lock.lock()
+        pending = (x, y, now)
+        let start = !writing
+        writing = true
+        lock.unlock()
+        guard start else { return }
+        writeQueue.async { [self] in
+            while true {
+                lock.lock()
+                guard let frame = pending else {
+                    writing = false
+                    lock.unlock()
+                    return
+                }
+                pending = nil
+                lock.unlock()
+                send(x: frame.x, y: frame.y, now: frame.now)
+            }
+        }
+    }
 
     /// Sends one axis frame (values -32767...32767). Finds / re-finds the Pico as needed.
+    /// Blocks for the USB transfer; call on `writeQueue` (or in tools / tests).
     /// - Returns: false when no Pico is connected (or the write failed).
     @discardableResult
-    public func send(x: Int16, y: Int16, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+    func send(x: Int16, y: Int16, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
         if device == nil {
             guard now - lastSearch >= Self.searchInterval else { return false }
             lastSearch = now
@@ -97,14 +136,15 @@ public final class JoystickOutput {
         device = dev
         pid = Self.intProperty(dev, kIOHIDProductIDKey)
         let name = Self.stringProperty(dev, kIOHIDProductKey) ?? "?"
-        connectedName = String(format: "%@ 044f:%04x", name, pid)
-        log?("joystick connected: \(connectedName ?? "")")
+        let connected = String(format: "%@ 044f:%04x", name, pid)
+        lock.lock(); connectedNameValue = connected; lock.unlock()
+        log?("joystick connected: \(connected)")
     }
 
     public func close() {
         if let device { IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone)) }
         device = nil
-        connectedName = nil
+        lock.lock(); connectedNameValue = nil; lock.unlock()
     }
 
     private static func intProperty(_ dev: IOHIDDevice, _ key: String) -> Int {

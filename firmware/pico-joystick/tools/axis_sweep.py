@@ -324,7 +324,7 @@ def main():
             sys.exit("SSID/password must not contain tabs")
         command(link, f"W\t{args.ssid}\t{args.password}\t{args.listen_port}")
     elif args.cmd == "identity":
-        command(link, "P " + ("1" if args.name == "tflight" else "0"))
+        command(link, "!P " + ("1" if args.name == "tflight" else "0"))
     elif args.cmd == "gen-test":
         countdown(args.delay)
         link.send("G 1")
@@ -342,13 +342,13 @@ def main():
         link.send("G 0")
         print("Done.")
     elif args.cmd == "hid-mode":
-        command(link, "H")
+        command(link, "!H")
     elif args.cmd == "demo":
-        command(link, "D")
+        command(link, "!D")
     elif args.cmd == "usb-mode":
-        command(link, "U")
+        command(link, "!U")
     elif args.cmd == "bootsel":
-        command(link, "R")
+        command(link, "!R")
 
 
 if __name__ == "__main__":

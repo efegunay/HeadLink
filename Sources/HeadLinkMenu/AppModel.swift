@@ -15,6 +15,9 @@ final class AppModel: ObservableObject {
     /// Seconds left before a trace recording starts (shown in the menu bar).
     @Published private(set) var countdown: Int?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// Shows the switch position until the system (or a failed command) answers.
+    @Published private var optimisticLaunchAtLogin: Bool?
+    private var optimisticLaunchAtLoginTask: Task<Void, Never>?
     /// Newer release on GitHub than this app (checked at launch and once a day), or nil.
     @Published private(set) var availableUpdate: UpdateCheck.Release?
 
@@ -69,6 +72,18 @@ final class AppModel: ObservableObject {
     private(set) var joystickAtOpen = JoystickTuning(settings: Settings())
     private var joystickTask: Task<Void, Never>?
     private var tuningTask: Task<Void, Never>?
+    /// Immediate switch positions while a command is in flight: the 0.5 s poll would otherwise
+    /// put the old value back for a moment. Cleared after a timeout, so a failed command reverts.
+    @Published private var optimisticPaused: Bool?
+    @Published private var optimisticZoom: Bool?
+    private var optimisticPausedTask: Task<Void, Never>?
+    private var optimisticZoomTask: Task<Void, Never>?
+    /// Latest user choice while a pause/zoom command is in flight. One command per request
+    /// (a new UDP socket each time), so replies can overtake each other; the last choice wins.
+    private var desiredPaused: Bool?
+    private var pauseInFlight = false
+    private var desiredZoom: Bool?
+    private var zoomInFlight = false
 
     /// Phone pairing key (see `Pairing`); nil = pairing off. The app owns it and keeps the
     /// daemon in sync (the daemon also stores a root-only copy for boot).
@@ -102,9 +117,9 @@ final class AppModel: ObservableObject {
     private var pollTimer: Timer?
     /// The daemon may restart (reinstall, crash): resend the profile when it comes back.
     private var wasReachable = false
-    /// SwiftUI rebuilds the menu whenever `status` changes, which closes an open submenu.
-    /// Polling goes on while the menu is open (the daemon's watchdog needs it), so hold the
-    /// updates back until the menu closes.
+    /// SwiftUI rebuilds the panel and the window whenever `status` changes, which closes an
+    /// open picker menu. Polling goes on while a menu is open (the daemon's watchdog needs
+    /// it), so hold the updates back until every menu closes.
     private var openMenus = 0
     private var heldStatus: ControlStatus??
     /// Source status changes (camera fps, AirPods rate) held back the same way.
@@ -478,7 +493,7 @@ final class AppModel: ObservableObject {
         if let error = status.error { return "Error: \(error)" }
         if !status.engineRunning { return "Starting…" }
         if status.recording { return "Recording trace…" }
-        if status.paused { return "Paused" }
+        if isPaused { return "Paused" }
         if !status.active { return "Waiting for game" }
         if status.suspended { return "Mouse in use" }
         if status.precise { return "Precision mode" }
@@ -507,7 +522,7 @@ final class AppModel: ObservableObject {
 
     var iconName: String {
         guard let status, status.engineRunning, status.error == nil else { return "exclamationmark.triangle" }
-        if status.paused { return "pause.circle" }
+        if isPaused { return "pause.circle" }
         if status.precise { return "scope" }
         if status.suspended { return "cursorarrow" }
         return status.receiving ? "eye" : "eye.slash"
@@ -712,7 +727,39 @@ final class AppModel: ObservableObject {
             NSSound(named: "Glass")?.play()
         }
     }
-    func togglePause() { send(.pause(nil)) }
+    /// Pause switch: the UI follows `isPaused` at once; the daemon's answer (or a timeout)
+    /// settles it, so a failed command falls back to the real state.
+    var isPaused: Bool { optimisticPaused ?? (status?.paused == true) }
+
+    func setPaused(_ paused: Bool) {
+        optimisticPaused = paused
+        optimisticPausedTask?.cancel()
+        optimisticPausedTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.optimisticPaused = nil
+        }
+        desiredPaused = paused
+        sendPauseIfIdle()
+    }
+
+    /// One pause command at a time: if the user toggles while a request is in flight, send the
+    /// latest choice after it, so an older reply/reorder cannot win.
+    private func sendPauseIfIdle() {
+        guard !pauseInFlight, let paused = desiredPaused else { return }
+        desiredPaused = nil
+        pauseInFlight = true
+        client.send(.pause(paused)) { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.pauseInFlight = false
+                if let status { self.publish(status) }
+                self.sendPauseIfIdle()
+            }
+        }
+    }
+
+    func togglePause() { setPaused(!isPaused) }
 
     func select(_ profile: String) {
         selectedProfile = profile
@@ -868,17 +915,31 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(Self.profilesDirectory)
     }
 
-    func toggleLaunchAtLogin() {
+    var isLaunchAtLoginOn: Bool { optimisticLaunchAtLogin ?? launchAtLogin }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        optimisticLaunchAtLogin = on
+        optimisticLaunchAtLoginTask?.cancel()
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
+            if on {
                 try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
             }
         } catch {
             message = "Launch at login: \(error.localizedDescription)"
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+        if launchAtLogin == on {
+            optimisticLaunchAtLogin = nil
+        } else {
+            // The system did not take it (or needs approval): fall back to the real state.
+            optimisticLaunchAtLoginTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.optimisticLaunchAtLogin = nil
+            }
+        }
     }
 
     // MARK: - Joystick button bindings (Controls pane)
@@ -993,18 +1054,46 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func toggleZoom() {
-        client.send(.zoom(nil)) { [weak self] status in
+    /// Head zoom switch, optimistic like `isPaused` (the poll would flash the old value).
+    var isZoomOn: Bool? {
+        guard let current = status?.zoomOn else { return optimisticZoom }
+        return optimisticZoom ?? current
+    }
+
+    func setZoom(_ on: Bool) {
+        optimisticZoom = on
+        optimisticZoomTask?.cancel()
+        optimisticZoomTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.optimisticZoom = nil
+        }
+        desiredZoom = on
+        sendZoomIfIdle()
+    }
+
+    /// One zoom command at a time, like `sendPauseIfIdle`: the last choice is sent last.
+    private func sendZoomIfIdle() {
+        guard !zoomInFlight, let on = desiredZoom else { return }
+        desiredZoom = nil
+        zoomInFlight = true
+        client.send(.zoom(on)) { [weak self] status in
             Task { @MainActor in
-                guard let self, let status else { return }
-                self.publish(status)
-                // Quiet cue: brighter for on, softer for off.
-                let sound = NSSound(named: status.zoomOn == true ? "Tink" : "Pop")
-                sound?.volume = 0.3
-                sound?.play()
+                guard let self else { return }
+                self.zoomInFlight = false
+                if let status {
+                    self.publish(status)
+                    // Quiet cue: brighter for on, softer for off.
+                    let sound = NSSound(named: on ? "Tink" : "Pop")
+                    sound?.volume = 0.3
+                    sound?.play()
+                }
+                self.sendZoomIfIdle()
             }
         }
     }
+
+    func toggleZoom() { setZoom(!(isZoomOn ?? true)) }
 
     /// Only move the camera while the game client is frontmost (if the profile names one).
     private var wantsActive: Bool {

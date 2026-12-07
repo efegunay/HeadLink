@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import HeadLinkCore
 
@@ -112,8 +113,18 @@ struct SettingsIcon: View {
     let symbol: String
     let tint: Color
     var size: CGFloat = 20
+    /// Set when the icon carries meaning of its own; next to text it is decorative.
+    var accessibilityLabel: String? = nil
 
     var body: some View {
+        if let accessibilityLabel {
+            icon.accessibilityLabel(Text(accessibilityLabel))
+        } else {
+            icon.accessibilityHidden(true)
+        }
+    }
+
+    private var icon: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.55, weight: .semibold))
             .foregroundStyle(.white)
@@ -122,16 +133,50 @@ struct SettingsIcon: View {
     }
 }
 
+/// Written state and its tint, shared by Overview and the menu bar panel. The title next to
+/// the icon always says the same thing, so color is never the only cue.
+@MainActor
+enum StatusStyle {
+    static func tint(for model: AppModel) -> Color {
+        guard let status = model.status, status.engineRunning, status.error == nil else { return .red }
+        if model.isPaused || status.suspended || !status.active { return .orange }
+        return status.receiving ? .green : .gray
+    }
+}
+
+/// Warning line shared by Overview and the menu bar panel.
+struct NoticeRow: View {
+    let text: String
+    var font: Font = .body
+
+    var body: some View {
+        Label {
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .symbolRenderingMode(.multicolor)
+                .accessibilityHidden(true)
+        }
+        .font(font)
+    }
+}
+
 struct OverviewPane: View {
     @ObservedObject var model: AppModel
     @State private var showingNewProfile = false
     @State private var confirmingDelete = false
+    /// Running apps cached until the pane appears, the profile changes or an app launches:
+    /// recomputing the list on every 0.5 s status update closes an open "Game app" menu.
+    @State private var runningApps: [AppModel.AppChoice] = []
+    /// The profile's game app, cached so a name lookup does not run on every update.
+    @State private var targetApp: AppModel.AppChoice?
 
-    /// Running apps, plus the profile's current game when it is not running.
+    /// Cached running apps, plus the profile's current game when it is not running.
     private var appChoices: [AppModel.AppChoice] {
-        var apps = AppModel.runningApps()
+        var apps = runningApps
         if let target = model.targetBundleID, !apps.contains(where: { $0.bundleID == target }) {
-            apps.insert(.init(name: AppModel.appName(for: target), bundleID: target), at: 0)
+            apps.insert(targetApp ?? .init(name: target, bundleID: target), at: 0)
         }
         return apps
     }
@@ -139,19 +184,39 @@ struct OverviewPane: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 14) {
-                    SettingsIcon(symbol: model.iconName, tint: statusColor, size: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.title).font(.title3.weight(.semibold))
-                        Text(subtitle).foregroundStyle(.secondary)
+                // Actions on their own line: beside the status text they truncate in a narrow window.
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        SettingsIcon(symbol: model.iconName, tint: StatusStyle.tint(for: model), size: 44,
+                                     accessibilityLabel: "Status")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.title).font(.title3.weight(.semibold))
+                            Text(subtitle)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    HStack(spacing: 8) {
+                        Button {
+                            model.recenter()
+                        } label: {
+                            Label("Recenter", systemImage: "scope")
+                        }
+                        Button {
+                            model.setPaused(!model.isPaused)
+                        } label: {
+                            Label(model.isPaused ? "Resume" : "Pause",
+                                  systemImage: model.isPaused ? "play.fill" : "pause.fill")
+                        }
+                        .disabled(model.status?.engineRunning != true)
+                    }
+                    .controlSize(.large)
+                    Text("Look straight at the screen first when you recenter · ⌃⌥C / ⌃⌥P")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 4)
-                ForEach(notices, id: \.self) { line in
-                    Label(line, systemImage: "exclamationmark.triangle.fill")
-                        .symbolRenderingMode(.multicolor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                ForEach(notices, id: \.self) { NoticeRow(text: $0) }
                 if let update = model.availableUpdate {
                     LabeledContent {
                         Button("Download") { model.openUpdate() }
@@ -210,28 +275,12 @@ struct OverviewPane: View {
                         }
                     }
                 }
+                if let zoomOn = model.isZoomOn {
+                    Toggle("Head zoom", isOn: Binding(get: { model.isZoomOn ?? zoomOn },
+                                                      set: { model.setZoom($0) }))
+                }
             } header: {
                 Text("Head Tracking")
-            }
-
-            Section {
-                LabeledContent {
-                    Button("Recenter") { model.recenter() }
-                } label: {
-                    Text("Recenter view")
-                    Text("Look straight at the screen first · ⌃⌥C")
-                }
-                Toggle(isOn: Binding(get: { model.status?.paused == true },
-                                     set: { _ in model.togglePause() })) {
-                    Text("Pause tracking")
-                    Text("⌃⌥P")
-                }
-                .disabled(model.status?.engineRunning != true)
-                if let zoomOn = model.status?.zoomOn {
-                    Toggle("Head zoom", isOn: Binding(get: { zoomOn }, set: { _ in model.toggleZoom() }))
-                }
-            } header: {
-                Text("Tracking")
             }
 
             Section {
@@ -255,34 +304,34 @@ struct OverviewPane: View {
                     }
                 }
                 LabeledContent {
-                    HStack {
+                    Menu {
                         Button("New Profile…") { showingNewProfile = true }
                         Button("Delete…") { confirmingDelete = true }
                             .disabled(model.selectedProfile == nil)
-                    }
-                } label: {
-                    Text("Profiles")
-                    Text("One per game; new ones start as a copy")
-                }
-                LabeledContent {
-                    HStack {
+                        Divider()
                         Button("Reload") {
                             model.refreshProfiles()
                             model.loadSelectedProfile()
                         }
                         Button("Show in Finder") { model.openProfilesFolder() }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Profile actions")
                 } label: {
-                    Text("Profile files")
-                    Text("JSON files you can also edit by hand")
+                    Text("Profiles")
+                    Text("One per game; new ones start as a copy. Files are JSON you can edit by hand.")
                 }
             } header: {
                 Text("Profile")
             }
 
             Section {
-                Toggle("Open at login", isOn: Binding(get: { model.launchAtLogin },
-                                                      set: { _ in model.toggleLaunchAtLogin() }))
+                Toggle("Open at login", isOn: Binding(get: { model.isLaunchAtLoginOn },
+                                                      set: { model.setLaunchAtLogin($0) }))
             }
         }
         .formStyle(.grouped)
@@ -293,6 +342,24 @@ struct OverviewPane: View {
             Button("Move to Trash", role: .destructive) { model.deleteSelectedProfile() }
         } message: {
             Text("You can restore it from the Trash.")
+        }
+        .onAppear { refreshApps() }
+        .onChange(of: model.selectedProfile) { _ in refreshApps() }
+        .onChange(of: model.targetBundleID) { _ in refreshApps() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            refreshApps()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            refreshApps()
+        }
+    }
+
+    private func refreshApps() {
+        runningApps = AppModel.runningApps()
+        targetApp = model.targetBundleID.map {
+            .init(name: AppModel.appName(for: $0), bundleID: $0)
         }
     }
 
@@ -318,12 +385,6 @@ struct OverviewPane: View {
         [model.message, model.mouseWatchProblem, model.airpodsCallWarning,
          model.status?.receiving != true ? model.status?.rejected.map { "Ignored: \($0)" } : nil]
             .compactMap { $0 }
-    }
-
-    private var statusColor: Color {
-        guard let status = model.status, status.engineRunning, status.error == nil else { return .red }
-        if status.paused || status.suspended || !status.active { return .yellow }
-        return status.receiving ? .green : .gray
     }
 }
 

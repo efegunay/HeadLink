@@ -11,6 +11,13 @@
 #include "pico/stdlib.h"
 
 #define CONNECT_TIMEOUT_MS 20000
+// While one host keeps sending, datagrams from other hosts are ignored (like HeadLink's
+// own pose receiver): another device on the network cannot take over the stick mid-flight.
+#define SENDER_LOCK_MS 3000
+
+#ifndef ip_addr_eq
+#define ip_addr_eq ip_addr_cmp
+#endif
 
 static const char *wifi_ssid;
 static const char *wifi_password;
@@ -20,6 +27,7 @@ static struct udp_pcb *pcb;
 static ip_addr_t last_sender;
 static uint16_t last_sender_port;
 static bool have_sender;
+static absolute_time_t last_sender_seen;
 static absolute_time_t connect_started;
 static char ip_text[16] = "-";
 
@@ -27,6 +35,13 @@ static void udp_rx(void *arg, struct udp_pcb *upcb, struct pbuf *p, const ip_add
     (void)arg;
     (void)upcb;
     if (!p) return;
+    absolute_time_t now = get_absolute_time();
+    if (have_sender && !ip_addr_eq(&last_sender, addr) &&
+        absolute_time_diff_us(last_sender_seen, now) < (int64_t)SENDER_LOCK_MS * 1000) {
+        pbuf_free(p);
+        return;
+    }
+    last_sender_seen = now;
     char buf[512];
     u16_t len = pbuf_copy_partial(p, buf, sizeof(buf) - 1, 0);
     pbuf_free(p);

@@ -28,6 +28,10 @@
 //   R                reboot into the BOOTSEL (UF2) bootloader
 // Only I, T, S, P, W, U, R and errors produce a reply.
 //
+// P, H, D, U and R save settings or reboot. Over HID reports and UDP they must be
+// sent as "!P 0", "!U", ...: a stray report byte or a stray datagram cannot reboot
+// the stick mid-flight. Over USB serial the '!' is optional.
+//
 // Without input for the timeout period the axes glide back to center (~300 ms).
 // Holding BOOTSEL for 3 s while running resets to USB serial mode.
 
@@ -49,7 +53,7 @@
 #include "usb_descriptors.h"
 #include "wifi_link.h"
 
-#define FIRMWARE_VERSION "1.5.1"
+#define FIRMWARE_VERSION "1.6.0"
 #define DEFAULT_TIMEOUT_MS 500
 #define AXIS_CENTER 32768
 #define HAT_NULL 8
@@ -266,10 +270,29 @@ static void print_info(void) {
 // ---------------------------------------------------------------------------
 // Command parser
 // ---------------------------------------------------------------------------
+// Where the line being handled came from.
+typedef enum { SRC_SERIAL, SRC_HID, SRC_UDP } cmd_source_t;
+static cmd_source_t cmd_source = SRC_SERIAL;
+
+// Commands that save settings or reboot: only with a leading '!' outside USB serial.
+static bool is_persistent(char cmd) {
+    return cmd == 'P' || cmd == 'H' || cmd == 'D' || cmd == 'U' || cmd == 'R' || cmd == 'W';
+}
+
 static void handle_line(char *line) {
     size_t n = strlen(line);
     while (n && (line[n - 1] == '\r' || line[n - 1] == ' ')) line[--n] = 0;
     if (!n) return;
+
+    bool confirmed = line[0] == '!';
+    if (confirmed) {
+        line++;
+        if (!--n) return;
+    }
+    if (is_persistent(line[0]) && !confirmed && cmd_source != SRC_SERIAL) {
+        replyf("ERR %c needs '!' here (send !%c)\n", line[0], line[0]);
+        return;
+    }
 
     char cmd = line[0];
     char *args = line + 1;
@@ -408,29 +431,39 @@ bad:
     replyf("ERR %.40s\n", line);
 }
 
-static void feed_bytes(const char *data, size_t len) {
-    static char line[160];
-    static size_t used = 0;
-    static bool overflow = false;
+// One line buffer per source, so a partial serial line never mixes with a HID or UDP command.
+typedef struct {
+    char line[160];
+    size_t used;
+    bool overflow;
+} line_buf_t;
+
+static line_buf_t serial_buf, hid_buf, udp_buf;
+
+static void feed_bytes(line_buf_t *b, cmd_source_t source, const char *data, size_t len) {
     for (size_t i = 0; i < len; i++) {
         char c = data[i];
         if (c == '\n') {
-            line[used] = 0;
-            if (!overflow) handle_line(line);
-            used = 0;
-            overflow = false;
-        } else if (used < sizeof(line) - 1) {
-            line[used++] = c;
+            b->line[b->used] = 0;
+            if (!b->overflow) {
+                cmd_source = source;
+                handle_line(b->line);
+                cmd_source = SRC_SERIAL;
+            }
+            b->used = 0;
+            b->overflow = false;
+        } else if (b->used < sizeof(b->line) - 1) {
+            b->line[b->used++] = c;
         } else {
-            overflow = true;
+            b->overflow = true;
         }
     }
 }
 
 static void udp_handler(const char *data, size_t len) {
-    feed_bytes(data, len);
+    feed_bytes(&udp_buf, SRC_UDP, data, len);
     // A datagram without a trailing newline is still one complete command.
-    if (len && data[len - 1] != '\n') feed_bytes("\n", 1);
+    if (len && data[len - 1] != '\n') feed_bytes(&udp_buf, SRC_UDP, "\n", 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -521,7 +554,7 @@ int main(void) {
         if (cdc_mode && tud_cdc_available()) {
             char buf[64];
             uint32_t n = tud_cdc_read(buf, sizeof(buf));
-            feed_bytes(buf, n);
+            feed_bytes(&serial_buf, SRC_SERIAL, buf, n);
         }
 
         if (!centered && !gliding_home && timeout_ms &&
@@ -614,8 +647,8 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     // Text command, zero padded.
     size_t n = 0;
     while (n < bufsize && buffer[n]) n++;
-    feed_bytes((const char *)buffer, n);
-    feed_bytes("\n", 1);
+    feed_bytes(&hid_buf, SRC_HID, (const char *)buffer, n);
+    feed_bytes(&hid_buf, SRC_HID, "\n", 1);
 }
 
 void tud_mount_cb(void) { report_dirty = true; }

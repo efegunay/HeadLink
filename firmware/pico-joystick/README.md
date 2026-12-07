@@ -145,6 +145,8 @@ Satır tabanlı metin, her komut `\n` ile biter. Seri: herhangi baud. UDP: port 
 
 Sadece `I`, `T`, `W`, `U`, `R` ve hatalar cevap üretir. HID raporu sadece değer değişince gönderilir (1 ms polling).
 
+**Güvenlik (v1.6.0+):** `P`, `H`, `D`, `U`, `R` ayar kaydeder veya yeniden başlatır. HID raporu ve UDP üzerinden başına `!` gerekir (`!U`, `!P 0`); seri portta isteğe bağlı. `axis_sweep.py` bunu kendisi ekler. Wi-Fi modunda bir cihaz gönderirken (son 3 sn içinde) başka IP'lerden gelen paketler yok sayılır.
+
 ## Kaynaktan derleme (Linux veya Mac)
 
 ```bash

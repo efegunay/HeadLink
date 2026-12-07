@@ -290,6 +290,7 @@ final class PointingTestController {
         NSCursor.hide()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.window is NSPanel { return event } // the menu bar panel's keys
             switch event.keyCode {
             case 53: self?.close(); return nil                  // Esc
             case 49: if session.phase != .running { session.start() }; return nil // Space

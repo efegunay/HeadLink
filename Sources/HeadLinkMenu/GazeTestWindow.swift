@@ -322,6 +322,7 @@ final class GazeTestController {
         NSCursor.hide()
         self.window = window
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.window is NSPanel { return event } // the menu bar panel's keys
             switch event.keyCode {
             case 53: self?.close(); return nil
             case 49: session.start(); return nil
