@@ -1,0 +1,44 @@
+# HeadLink
+
+macOS head tracker for games: an iPhone (ARKit face tracking), the Mac camera or AirPods send
+head pose; a root daemon filters it and moves the in-game camera through a virtual HID mouse.
+User docs: README.md. Release steps: RELEASING.md.
+
+## Layout
+- `Sources/HeadLinkCore`: shared logic (filters, mapper, engine, pairing, settings). Tests cover this.
+- `Sources/headlink`: CLI and root LaunchDaemon (`headlink daemon`).
+- `Sources/HeadLinkMenu`: SwiftUI menu bar app (profiles, pairing, tuning, Mac camera and AirPods sources).
+- `Sources/VirtualHIDBridge`: C++ bridge to the vendored Karabiner VirtualHIDDevice client (`Vendor/karabiner`).
+- `iOS/`: iPhone app, a separate Xcode project (not part of the Swift package).
+- `configs/*.json`: bundled game profiles. `tools/*.py`: experimental gaze analysis scripts.
+
+## Commands (macOS with Xcode only)
+- Build: `swift build`
+- Test: `swift test` (XCTest, `Tests/HeadLinkCoreTests`)
+- Developer install (sudo, replaces the installed daemon and app): `zsh install.sh`
+- Release (signs and notarizes, needs Apple credentials): `scripts/make-pkg.sh <version>`, `scripts/ios-release.sh <version>`
+- No linter or formatter is configured. No CI.
+
+Cloud (Linux) sessions cannot build or test: every target imports macOS frameworks. Say so in
+the PR ("not built or tested; needs `swift build && swift test` on a Mac") instead of claiming
+it works. Never run `install.sh`, the release scripts, or `sudo` commands without being asked.
+
+## Rules that are easy to get wrong
+- Pairing packet format is duplicated: `Sources/HeadLinkCore/Pairing.swift` and
+  `iOS/HeadLinkPhone/PhonePairing.swift` must change together, or phones stop being accepted.
+- New setting: add a default, a `CodingKeys` case and a `decodeIfPresent(...) ?? d.x` line in
+  `Settings.swift` so old profiles keep loading. User-facing keys go in the README profile table.
+- The daemon runs as root: keep pose input validated, mouse output clamped, the control channel
+  on 127.0.0.1 with the token check. Treat changes there as security-sensitive.
+- Do not edit `Vendor/` (third-party; pinned to the driver version in `scripts/vhid.env`).
+- `configs/dcs.json` is tuned in play; do not change its values unless asked.
+
+## Code style
+- Swift, 4-space indent, `///` doc comments that explain *why* (units in the comment: s, °, counts).
+- Logic goes in HeadLinkCore with an XCTest; UI and OS glue stay thin.
+- Match the surrounding code; no new dependencies without asking.
+
+## Git
+- Commit subject in imperative mood, under ~70 chars ("Add …", "Fix …"), body says what and why.
+- One logical change per commit. Work on a branch and open a PR; never force-push or rewrite main.
+- Before opening a PR, run the `reviewer` agent on the diff and fix BLOCKING findings.
