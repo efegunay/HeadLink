@@ -154,6 +154,69 @@ public struct Settings: Codable, Sendable {
         }
     }
 
+    /// "mouse" (default): relative motion through Karabiner's virtual mouse.
+    /// "joystick": absolute camera axes through the HeadLink Pico (see `JoystickOutput`).
+    public var output = "mouse"
+    public var isJoystickOutput: Bool { output == "joystick" }
+
+    /// Joystick output scaling. The head mapping (yaw/pitch gain, curve, deadzone, limit)
+    /// still produces "counts"; the axis is counts / fullScale, clamped to ±1.
+    /// Counts are integers, so use a large gain: with gain 100 a count is 0.01° of (shaped)
+    /// head rotation and fullScaleX 4500 = full deflection at 45°.
+    public var joystick = Joystick()
+
+    public struct Joystick: Codable, Sendable {
+        /// Head turn (degrees, through the same dead zone and curve as the mouse) that gives
+        /// full X / Y deflection.
+        public var rangeX: Double = 45
+        public var rangeY: Double = 30
+        /// Counts for full X / Y deflection. Set: used instead of the ranges (old profiles, tests).
+        public var fullScaleX: Double?
+        public var fullScaleY: Double?
+        /// Flip an axis (Y: screen convention, head up = negative counts).
+        public var invertX = false
+        public var invertY = false
+        /// Resend the current values at least this often (s) so the Pico, which centers after
+        /// 0.5 s without input, holds the view while paused.
+        public var keepalive: Double = 0.1
+        /// Duration (s) of the eased move to the new view after recenter or a profile change.
+        public var recenterTime: Double = 0.5
+
+        public init() {}
+
+        private enum CodingKeys: String, CodingKey {
+            case rangeX, rangeY, fullScaleX, fullScaleY, invertX, invertY, keepalive, recenterTime
+        }
+
+        /// Missing keys keep their defaults.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Joystick()
+            rangeX = try c.decodeIfPresent(Double.self, forKey: .rangeX) ?? d.rangeX
+            rangeY = try c.decodeIfPresent(Double.self, forKey: .rangeY) ?? d.rangeY
+            fullScaleX = try c.decodeIfPresent(Double.self, forKey: .fullScaleX)
+            fullScaleY = try c.decodeIfPresent(Double.self, forKey: .fullScaleY)
+            invertX = try c.decodeIfPresent(Bool.self, forKey: .invertX) ?? d.invertX
+            invertY = try c.decodeIfPresent(Bool.self, forKey: .invertY) ?? d.invertY
+            keepalive = try c.decodeIfPresent(Double.self, forKey: .keepalive) ?? d.keepalive
+            recenterTime = try c.decodeIfPresent(Double.self, forKey: .recenterTime) ?? d.recenterTime
+        }
+    }
+
+    /// Joystick settings with `fullScaleX/Y` filled in: the counts the head mapping produces at
+    /// `rangeX/Y` degrees, unless the profile sets counts directly.
+    public var joystickScaled: Joystick {
+        var j = joystick
+        func counts(_ degrees: Double, _ axis: Axis) -> Double {
+            var a = axis
+            a.invert = false
+            return max(1, abs(Mapper.shape(degrees, axis: a)))
+        }
+        if j.fullScaleX == nil { j.fullScaleX = counts(j.rangeX, yaw) }
+        if j.fullScaleY == nil { j.fullScaleY = counts(j.rangeY, pitch) }
+        return j
+    }
+
     /// If set, pose packets from other IPs are ignored (e.g. "192.168.1.50").
     public var allowedSender: String? = nil
 
@@ -164,7 +227,7 @@ public struct Settings: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, gapThreshold, outputSpan, outputSpring, playoutDelay, autoPlayout, maxPlayoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, allowedSender, targetBundleID
+        case port, yaw, pitch, filterMinCutoff, filterBeta, outputHz, gapGlide, gapThreshold, outputSpan, outputSpring, playoutDelay, autoPlayout, maxPlayoutDelay, predictTime, leadTime, maxSpeed, releaseDecay, smoothingTime, precisionSmoothingScale, precisionFactor, precisionMode, precisionMaxSpeed, precisionRange, precisionButton, recenterButton, pauseButton, gazeButton, gazeCountsPerScreen, screenVisualWidth, holdMouseButton, mouseSuspend, recenterKeys, zoom, output, joystick, allowedSender, targetBundleID
     }
 
     /// Keys missing from the JSON keep their defaults (synthesized Codable would fail,
@@ -205,6 +268,8 @@ public struct Settings: Codable, Sendable {
         mouseSuspend = try c.decodeIfPresent(Double.self, forKey: .mouseSuspend) ?? d.mouseSuspend
         recenterKeys = try c.decodeIfPresent([String].self, forKey: .recenterKeys) ?? d.recenterKeys
         zoom = try c.decodeIfPresent(Zoom.self, forKey: .zoom) ?? d.zoom
+        output = try c.decodeIfPresent(String.self, forKey: .output) ?? d.output
+        joystick = try c.decodeIfPresent(Joystick.self, forKey: .joystick) ?? d.joystick
         allowedSender = try c.decodeIfPresent(String.self, forKey: .allowedSender) ?? d.allowedSender
         targetBundleID = try c.decodeIfPresent(String.self, forKey: .targetBundleID) ?? d.targetBundleID
     }

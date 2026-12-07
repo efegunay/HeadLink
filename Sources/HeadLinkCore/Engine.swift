@@ -27,6 +27,13 @@ public final class Engine {
     private var recenterUsages: [UInt16] = []
     private var zoomOn = true
     private let mouse = MouseOutput()
+    /// The virtual mouse / keyboard is connected (always in mouse output; in joystick
+    /// output only when a profile still needs keys, zoom or a held button).
+    private var mouseReady = false
+    private let joystick = JoystickOutput()
+    private var joyAxes: JoystickAxes
+    private var lastJoy: (x: Int16, y: Int16)?
+    private var lastJoySend = -Double.infinity
     private var paused = false
     private var active = true
     /// Physical mouse in use: no output until this time (see `Settings.mouseSuspend`).
@@ -90,17 +97,63 @@ public final class Engine {
         interpY = Interpolator(minSpan: settings.outputSpan, springTime: settings.outputSpring)
         limiter = SpeedLimiter(maxSpeed: settings.maxSpeed)
         playout = PlayoutEstimator(initial: settings.playoutDelay, maxDelay: settings.maxPlayoutDelay)
+        joyAxes = JoystickAxes(settings: settings.joystickScaled)
         interpX.predictTime = settings.predictTime
         interpY.predictTime = settings.predictTime
     }
 
+    /// Joystick output state that survives an engine restart (profile edited while playing):
+    /// without it the view would snap to center and the current head pose would become center.
+    public struct Carryover: Sendable {
+        var centerYaw: Double
+        var centerPitch: Double
+        var x: Int16
+        var y: Int16
+    }
+
+    /// nil in mouse output or before the first pose.
+    public func carryover() -> Carryover? {
+        queue.sync {
+            guard settings.isJoystickOutput, let center = mapper.center else { return nil }
+            let v = joyAxes.values(now: ProcessInfo.processInfo.systemUptime)
+            return Carryover(centerYaw: center.yaw, centerPitch: center.pitch, x: v.x, y: v.y)
+        }
+    }
+
+    /// Call before `start`. The view holds until output is live, then eases to the head mapping.
+    public func resume(_ carry: Carryover) {
+        queue.sync {
+            guard settings.isJoystickOutput else { return }
+            mapper.restoreCenter(yaw: carry.centerYaw, pitch: carry.centerPitch)
+            joyAxes.hold(x: carry.x, y: carry.y)
+        }
+    }
+
     public func start() throws {
-        if !dryRun {
+        if !dryRun && settings.isJoystickOutput {
+            joystick.log = { [weak self] in self?.log?($0) }
+            log?("output: joystick (HeadLink Pico)")
+            // The virtual mouse is optional here: only for recenter keys, zoom or a held button.
+            let needsMouse = !settings.recenterKeys.isEmpty || settings.holdMouseButton != nil
+                || (settings.zoom?.enabled ?? false)
+            if needsMouse {
+                if mouse.start() {
+                    mouseReady = true
+                    log?("virtual HID mouse ready")
+                    if !settings.recenterKeys.isEmpty {
+                        log?(mouse.enableKeyboard() ? "virtual keyboard ready" : "virtual keyboard not ready")
+                    }
+                } else {
+                    log?("virtual HID mouse not ready (\(mouse.status)): recenter keys / zoom / held button off")
+                }
+            }
+        } else if !dryRun {
             guard mouse.start() else {
                 throw NSError(domain: "HeadLink", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "virtual HID mouse not ready: \(mouse.status)",
                 ])
             }
+            mouseReady = true
             log?("virtual HID mouse ready")
             if settings.holdMouseButton != nil { mouse.setButtons(0) }
             let unknown = settings.recenterKeys.filter { KeyNames.usage($0) == nil }
@@ -119,8 +172,10 @@ public final class Engine {
         receiver.start()
         self.receiver = receiver
 
-        if settings.outputHz > 0 {
-            let hz = settings.outputHz
+        // Joystick output always needs the timer (smooth steps + keepalive).
+        let outputHz = settings.outputHz > 0 ? settings.outputHz : (settings.isJoystickOutput ? 100 : 0)
+        if outputHz > 0 {
+            let hz = outputHz
             let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
             timer.schedule(deadline: .now(), repeating: 1.0 / hz, leeway: .microseconds(200))
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -159,6 +214,8 @@ public final class Engine {
         public var playoutDelay: Double?
         /// Measured 95th-percentile network lateness (s); nil until measured.
         public var networkJitter: Double?
+        /// Joystick output: the connected Pico's name, "" while none is found; nil in mouse output.
+        public var joystick: String?
     }
 
     /// Gaze snap: smooth camera shift by (dx, dy) counts on top of the head mapping.
@@ -185,7 +242,8 @@ public final class Engine {
                           zoomOn: zoom == nil ? nil : zoomOn,
                           rejected: receiver?.lastRejection.flatMap { now - $0.time < 10 ? $0.reason : nil },
                           playoutDelay: currentPlayoutDelay,
-                          networkJitter: playout.jitter)
+                          networkJitter: playout.jitter,
+                          joystick: settings.isJoystickOutput ? (joystick.connectedName ?? "") : nil)
         }
     }
 
@@ -233,6 +291,10 @@ public final class Engine {
     public func recenter() {
         queue.async {
             self.mapper.recenter()
+            if self.settings.isJoystickOutput {
+                self.joyAxes.recenter(targetX: self.targetX, targetY: self.targetY,
+                                      now: ProcessInfo.processInfo.systemUptime)
+            }
             self.zoom?.recenter(now: ProcessInfo.processInfo.systemUptime)
             self.log?("recentered")
             self.tapRecenterKeys()
@@ -257,7 +319,8 @@ public final class Engine {
         }
     }
 
-    private func handle(_ pose: Pose) {
+    /// Queue only (internal so tests can feed poses without a socket).
+    func handle(_ pose: Pose) {
         let now = ProcessInfo.processInfo.systemUptime
 
         // UDP may reorder or duplicate: a pose not newer than the last one would rewind the
@@ -331,6 +394,7 @@ public final class Engine {
         // Back from pause / suspend / another app: the head moved meanwhile, the camera did not.
         if emit && !wasEmitting { glide = settings.gapGlide }
         wasEmitting = emit
+        if emit { joyAxes.release(now: now) }
         let delta = mapper.update(yaw: yaw, pitch: pitch, emit: emit, time: sampleTime)
         if let distance = ZoomMapper.distance(x: pose.x, y: pose.y, z: pose.z) {
             zoom?.update(distance: distance, time: sampleTime)
@@ -343,9 +407,9 @@ public final class Engine {
                         pose.eyeYaw ?? 0, pose.eyePitch ?? 0))
         }
 
+        targetX += delta.dx
+        targetY += delta.dy
         if outputTimer != nil {
-            targetX += delta.dx
-            targetY += delta.dy
             let item = Pending(releaseAt: now, x: targetX, y: targetY, interval: sampleInterval, glide: glide)
             if pose.captureTime != nil, let delay = currentPlayoutDelay {
                 // Never earlier than now, never before an already queued item.
@@ -377,7 +441,7 @@ public final class Engine {
         buttonHeld = on
         if dryRun {
             log?("button \(button) \(on ? "down" : "up")")
-        } else {
+        } else if mouseReady {
             mouse.setButtons(on ? 1 << UInt32(button - 1) : 0)
         }
     }
@@ -398,6 +462,22 @@ public final class Engine {
         let limited = limiter.step(dx: interpX.tick(now: now), dy: interpY.tick(now: now), now: now)
         send(dx: limited.dx, dy: limited.dy, now: now)
         sendZoom(now: now, emit: canEmit(now: now))
+        if settings.isJoystickOutput { sendJoystick(now: now) }
+    }
+
+    /// Writes the axes when they changed, or as keepalive so the Pico holds the view (queue).
+    private func sendJoystick(now: Double) {
+        let v = joyAxes.values(now: now)
+        let changed = lastJoy.map { $0.x != v.x || $0.y != v.y } ?? true
+        guard changed || now - lastJoySend >= settings.joystick.keepalive else { return }
+        lastJoySend = now
+        lastJoy = v
+        if trace { log?(String(format: "joy t %.4f x %d y %d", now, v.x, v.y)) }
+        if dryRun {
+            if changed && !trace { log?("joystick x=\(v.x) y=\(v.y)") }
+        } else if !joystick.send(x: v.x, y: v.y, now: now) {
+            lastJoy = nil // resend once the Pico is back
+        }
     }
 
     /// The game's own view reset keys (queue). Not while output is held, so keys never
@@ -405,7 +485,7 @@ public final class Engine {
     private func tapRecenterKeys() {
         guard !recenterUsages.isEmpty, canEmit(now: ProcessInfo.processInfo.systemUptime) else { return }
         log?("recenter keys \(settings.recenterKeys.joined(separator: " "))")
-        if !dryRun { mouse.tapKeys(recenterUsages) }
+        if !dryRun && mouseReady { mouse.tapKeys(recenterUsages) }
     }
 
     /// Wheel steps toward the head-distance zoom target (queue).
@@ -414,11 +494,15 @@ public final class Engine {
         if trace || dryRun {
             log?("zoom \(steps > 0 ? "in" : "out") \(abs(steps)) (wheel \(zoom?.sent ?? 0))")
         }
-        if !dryRun { mouse.scroll(steps) }
+        if !dryRun && mouseReady { mouse.scroll(steps) }
     }
 
     private func send(dx: Int, dy: Int, now: Double) {
         guard dx != 0 || dy != 0 else { return }
+        if settings.isJoystickOutput {
+            joyAxes.add(dx: dx, dy: dy) // written by `sendJoystick` on the timer
+            return
+        }
         if trace {
             log?(String(format: "out t %.4f dx %d dy %d", now, dx, dy))
         }

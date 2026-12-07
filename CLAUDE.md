@@ -279,7 +279,7 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
    tavan 50: 0.13 / 58 ms; tavan 60 + tahmin 30: ripple tutarsız (0.125-0.165). İyi Bluetooth'ta hepsi ~33 ms.
    Replay gürültüsü büyük (aynı ideal koşu 0.12-0.16). Info.plist `NSMotionUsageDescription`
    (hardened runtime için ek entitlement gerekmiyor). Fikir: dmucli/trackir-macos (MIT) — README'de teşekkür; kod bizim.
-   Oyunda test edilmedi. trackir-macos sonradan okundu (kod alınmadı): AirPods 3'te pitch + = yukarı doğrulanmış (bizimle aynı);
+   **Oyunda doğrulandı (2026-12-05, DCS profili): "iyi çalışıyor".** trackir-macos sonradan okundu (kod alınmadı): AirPods 3'te pitch + = yukarı doğrulanmış (bizimle aynı);
    AirPods sadece Mac'in ses çıkışıyken hareket gönderiyor (UI/README'de yazıyor); izin paneli "Motion & Fitness".
    Onların ek fikirleri (AirTracker'dan): isteğe bağlı yavaş yaw kayma düzeltmesi (≤ N°/s merkeze çekme) — eklenmedi.
    - **Controls sekmesi (2026-12-05):** JSON'suz joystick düğmesi atama (Recenter/Pause/Precision: "Set…" → düğmeye bas →
@@ -287,6 +287,11 @@ Vendor/karabiner/include/     // Karabiner-DriverKit-VirtualHIDDevice v8.5.0 cli
      Hassasiyet kalibrasyonu: oyun içi kısayol ⌃⌥↑ / ⌃⌥↓ = yaw+pitch kazancı ×1.15 / ÷1.15 (5–80, 0.5'e yuvarlı), hemen
      profile yazılır (aktif kaynağın bölümüne), ses: Tink / Pop, sınırda Funk. Akış: merkezle → kafayı rahat sınıra çevir →
      kamera istenen yere gelene kadar ↑/↓. Sihirbaz yerine bu seçildi (oyun öndeyken app penceresine tuş gitmiyor).
+   - **Joystick çıkışı: recenter "tak" ve kayma (2026-12-07):** (a) recenter anında tamponda/interpolatörde bekleyen
+     sayımlar yeni merkezde kalıcı ofset oluyordu → taban artık mapper'ın toplam hedefi; (b) her profil yeniden yükleme
+     (Tuning, ⌃⌥↑/↓) görünümü merkeze atıp o anki kafa pozunu merkez yapıyordu → `Engine.Carryover` (aynı profil);
+     (c) 0.25 s doğrusal geçiş → `joystick.recenterTime` 0.5 s smoothstep. Durağan sola kayma için kodda biriken hata
+     bulunamadı; sürerse baş sabitken "Record 10 s Trace" (`trace` raw yaw + `joy` satırları) ile ölç.
 4. [ ] İsteğe bağlı: profiller, hız modu, iPhone'da Mac otomatik bulma (Bonjour).
 
 ## Amaç

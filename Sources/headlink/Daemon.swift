@@ -17,6 +17,8 @@ final class Daemon {
 
     private var engine: Engine?
     private var settings = Settings()
+    /// Joystick view and center handed to the next engine when the same profile is reloaded.
+    private var carry: Engine.Carryover?
     private var profile: String?
     private var lastError: String?
     private var retry: DispatchWorkItem?
@@ -124,7 +126,7 @@ final class Daemon {
         engine.periodicLog = false
         engine.log = { [weak self] message in
             guard let self else { return }
-            if message.hasPrefix("trace ") || message.hasPrefix("out ") {
+            if message.hasPrefix("trace ") || message.hasPrefix("out ") || message.hasPrefix("joy ") {
                 self.writeTrace(message)
             } else {
                 self.log(message)
@@ -134,9 +136,11 @@ final class Daemon {
         engine.setActive(active)
         engine.setPaused(paused)
         engine.setZoomEnabled(zoomOn)
+        if let carry { engine.resume(carry) }
         do {
             try engine.start()
             self.engine = engine
+            carry = nil
             lastError = nil
             log("engine started (profile \(profile ?? "default"), port \(settings.port))")
         } catch {
@@ -196,6 +200,7 @@ final class Daemon {
         case .load(let name, let json):
             do {
                 settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+                carry = name == profile ? engine?.carryover() ?? carry : nil
                 profile = name
                 // The app sends `active` for the new profile right after; until then stay safe.
                 active = !needsApp
@@ -240,6 +245,7 @@ final class Daemon {
             s.rejected = e.rejected
             s.playoutDelay = e.playoutDelay
             s.networkJitter = e.networkJitter
+            s.joystick = e.joystick
             s.autoPlayout = engine.settings.autoPlayout
         }
         return s

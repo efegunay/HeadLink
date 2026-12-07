@@ -72,6 +72,18 @@ public struct Mapper {
     /// facing the screen center if the user recentered while looking at it.
     public var headOffset: (yaw: Double, pitch: Double) { (lastYaw - centerYaw, lastPitch - centerPitch) }
 
+    /// Head pose that currently means "straight ahead"; nil before the first pose.
+    var center: (yaw: Double, pitch: Double)? { hasCenter ? (centerYaw, centerPitch) : nil }
+
+    /// Takes over the center of a previous mapper instead of centering on the first pose.
+    mutating func restoreCenter(yaw: Double, pitch: Double) {
+        centerYaw = yaw
+        centerPitch = pitch
+        lastYaw = yaw // a recenter before the first pose keeps this center
+        lastPitch = pitch
+        hasCenter = true
+    }
+
     /// Shifts the camera by (dx, dy) counts on top of the head mapping (gaze snap).
     public mutating func snap(dx: Double, dy: Double) {
         guard dx.isFinite, dy.isFinite else { return }
