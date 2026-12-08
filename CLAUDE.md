@@ -68,17 +68,26 @@ Skip this section entirely when the environment has `GRAPHIFY_OFF=1` (A/B measur
 - Match the surrounding code; no new dependencies without asking.
 
 ## Git
-- One clone on the Mac, based on `origin/main`. Every task gets its own branch from
-  `origin/main`: `feat/<topic>`, `fix/<topic>` or `chore/<topic>`; one branch, one task.
+- One clone on the Mac, `~/Developer/HeadLink`, based on `origin/main`. Keep repos out of
+  iCloud-synced folders such as `~/Documents`: iCloud adds `* 2` duplicate files that break
+  the build. Every task gets its own branch from `origin/main` (joystick work: from
+  `feat/joystick`): `feat/<topic>`, `fix/<topic>` or `chore/<topic>`; one branch, one task.
 - A parallel task gets a worktree next to the clone, `../HeadLink-<topic>`. Remove the worktree
   (`git worktree remove`) once its branch is merged or dropped.
+- `main` is the release and packaging branch: only work meant for the next release is merged
+  into it.
+- `feat/joystick` (joystick output, Pico bridge) is a long-lived branch on top of `main` and is
+  never merged into it. When `main` moves, bring it in (`git rebase main` while the branch is
+  unpushed, otherwise `git merge main`; never rebase a pushed branch) and build and test
+  before going on. A fix that is not joystick-specific goes on its own `fix/` branch from
+  `main`, not on `feat/joystick`.
 - Dropped or stale work is kept as `archive/<YYYY-MM-DD>-<topic>` and never merged into main.
   Do not delete archive branches.
 - Private notes stay in the working folder but out of git through `.git/info/exclude` (local,
   never pushed), not `.gitignore`. Do not commit them, and keep local signing settings
   (Xcode team, bundle id) out of commits.
-- Push and open PRs only when the owner says so. The clone's push URL is disabled on purpose;
-  do not change it unless asked.
+- Push and open PRs only when the owner says so (a task brief that asks for a PR counts). In the
+  owner's local clone the push URL is disabled on purpose; do not change it unless asked.
 - Commit subject in imperative mood, under ~70 chars ("Add …", "Fix …"), body says what and why.
 - One logical change per commit. Work on a branch and open a PR; never force-push or rewrite main.
 - Before opening a PR, run the `reviewer` agent on the diff and fix BLOCKING findings.
