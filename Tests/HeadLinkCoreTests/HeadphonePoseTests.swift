@@ -74,4 +74,64 @@ final class HeadphonePoseTests: XCTestCase {
         XCTAssertEqual(parsed.captureTime, 12.5)
         XCTAssertNil(parsed.eyeYaw)
     }
+
+    /// Feeds `seconds` of 50 Hz samples with the sensor yaw given by `yaw(t)` (degrees,
+    /// Core Motion sign); returns the last HeadLink yaw.
+    private func run(_ p: inout HeadphonePose, from start: Double, seconds: Double,
+                     yaw: (Double) -> Double) -> Double {
+        var out = 0.0
+        var t = start
+        while t < start + seconds {
+            out = p.pose(yaw: yaw(t) * rad, pitch: 0, roll: 0, time: t)![3]
+            t += 0.02
+        }
+        return out
+    }
+
+    func testGyroDriftNearCenterIsRemoved() {
+        var p = HeadphonePose()
+        // Head still, sensor drifts 3°/min (0.05°/s) to the left for two minutes.
+        let out = run(&p, from: 0, seconds: 120) { -0.05 * $0 }
+        XCTAssertLessThan(abs(out), 0.5, "uncorrected it would be 6°")
+    }
+
+    func testDeliberateLookToTheSideIsKept() {
+        var p = HeadphonePose()
+        _ = run(&p, from: 0, seconds: 1) { _ in 0 }
+        let out = run(&p, from: 1, seconds: 10) { _ in -10 } // head turned 10° right, held
+        XCTAssertEqual(out, 10, accuracy: 1e-9)
+    }
+
+    func testMovingHeadIsNotCorrected() throws {
+        var p = HeadphonePose()
+        // Slow sway near center at 20°/s: never still, so no correction.
+        var out = 0.0
+        for i in 0...50 {
+            let t = Double(i) * 0.02
+            out = try XCTUnwrap(p.pose(yaw: -20 * t * rad, pitch: 0, roll: 0, time: t))[3]
+            if i == 5 { XCTAssertEqual(out, 2, accuracy: 1e-9) }
+        }
+        XCTAssertEqual(out, 20, accuracy: 1e-9)
+    }
+
+    func testDriftIsPulledTowardTheRecenterPoseNotTheFirstSample() {
+        var p = HeadphonePose()
+        _ = run(&p, from: 0, seconds: 1) { _ in 0 }
+        // Head now held 2° right; the user recenters there (the daemon's center becomes 2°).
+        let atRecenter = run(&p, from: 1, seconds: 1) { _ in -2 }
+        p.recenter()
+        // Still head, no drift: the view must stay at the new center (before the fix it slid to 0).
+        let held = run(&p, from: 2, seconds: 30) { _ in -2 }
+        XCTAssertEqual(held, atRecenter, accuracy: 1e-9)
+        // Drift after the recenter is pulled back to the new center.
+        let drifted = run(&p, from: 32, seconds: 120) { -2 - 0.05 * ($0 - 32) }
+        XCTAssertEqual(drifted, atRecenter, accuracy: 0.5)
+    }
+
+    func testHoldJustOutsideTheWindowIsKept() {
+        var p = HeadphonePose()
+        _ = run(&p, from: 0, seconds: 1) { _ in 0 }
+        let out = run(&p, from: 1, seconds: 10) { _ in -3.5 }
+        XCTAssertEqual(out, 3.5, accuracy: 1e-9)
+    }
 }
