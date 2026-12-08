@@ -8,6 +8,6 @@ description: Get oriented in this repo before a task, or check that CLAUDE.md st
    scripts, listed rules still apply. Run a command only if it is safe (no sudo, no install,
    no signing, no network side effects); otherwise mark it "not verified".
 3. Summarize in a few lines: what the task touches, which tests cover it, and any risk from
-   the "Rules that are easy to get wrong" section.
+   "Risky areas" and "Rules that are easy to get wrong".
 4. If CLAUDE.md is out of date, propose the exact edit (keep it short; no placeholders, no
    invented commands) and include it in the PR rather than a separate change.

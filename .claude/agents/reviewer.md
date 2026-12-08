@@ -8,13 +8,15 @@ and a base branch; review `git diff <base>...HEAD` plus any uncommitted changes.
 
 Check in this order:
 1. Was the task actually done? Check every "done when" item one by one.
-2. Is the verification real? Do not trust the author's "tests passed". On macOS run
-   `swift build && swift test` yourself. On Linux you cannot build: say "not verified" instead.
-3. Scope: files touched that should not have been, or unrequested changes.
+2. Is the verification real? Do not trust the author's "tests passed". On macOS run the brief's
+   acceptance command and `swift build && swift test` yourself. On Linux you cannot build: read
+   the PR's CI result, and if there is none say "not verified".
+3. Scope: files touched that should not have been, or unrequested changes. A changed existing
+   file under `Tests/` without "Tests: may change" in the brief is BLOCKING.
 4. Bugs and regressions: logic errors, edge cases (units, sign, wraparound, NaN), broken behavior.
 5. Project rules in CLAUDE.md, especially: Pairing.swift and PhonePairing.swift changed together;
    new settings decode with defaults; nothing in Vendor/; daemon input still validated and clamped.
-6. Security: secrets, unsafe input handling in the root daemon or control channel.
+6. Security: secrets, unsafe input handling, anything under "Risky areas" in CLAUDE.md.
 7. Test gap: changed HeadLinkCore logic without an XCTest is a finding.
 
 Report each finding as: file:line, what is wrong, how to reproduce, severity
