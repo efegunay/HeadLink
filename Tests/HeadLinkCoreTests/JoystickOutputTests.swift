@@ -1,0 +1,165 @@
+import XCTest
+@testable import HeadLinkCore
+
+final class JoystickOutputTests: XCTestCase {
+    private func axes(full: Double = 100, recenter: Double = 0.4) -> JoystickAxes {
+        var s = Settings.Joystick()
+        s.fullScaleX = full
+        s.fullScaleY = full
+        s.recenterTime = recenter
+        return JoystickAxes(settings: s)
+    }
+
+    func testScalesAndClamps() {
+        var a = axes()
+        a.add(dx: 50, dy: -25)
+        XCTAssertEqual(a.values(now: 0).x, 16384)
+        XCTAssertEqual(a.values(now: 0).y, -8192)
+        a.add(dx: 500, dy: 0)
+        XCTAssertEqual(a.values(now: 0).x, 32767, "clamped at full deflection")
+    }
+
+    func testInvertAndZeroFullScale() {
+        XCTAssertEqual(JoystickAxes.scale(50, full: 100, invert: true), -16384)
+        XCTAssertEqual(JoystickAxes.scale(50, full: 0, invert: false), 0)
+        XCTAssertEqual(JoystickAxes.scale(.nan, full: 100, invert: false), 0)
+    }
+
+    func testRecenterEasesToNewCenter() {
+        var a = axes()
+        a.add(dx: 100, dy: 0)
+        a.recenter(targetX: 100, targetY: 0, now: 0)
+        XCTAssertEqual(a.values(now: 0).x, 32767, "no jump at recenter")
+        XCTAssertGreaterThan(a.values(now: 0.02).x, 32400, "eases in: barely moved after 20 ms")
+        XCTAssertEqual(Double(a.values(now: 0.2).x), 16384, accuracy: 1, "halfway")
+        XCTAssertLessThan(a.values(now: 0.38).x, 400, "eases out")
+        XCTAssertEqual(a.values(now: 0.4).x, 0, "head pose is the new center")
+        a.add(dx: 10, dy: 0)
+        XCTAssertEqual(a.values(now: 0.5).x, 3277, "motion after recenter maps from 0")
+    }
+
+    func testRecenterKeepsNoOffsetFromCountsInFlight() {
+        var a = axes()
+        a.add(dx: -80, dy: 30) // the head mapping is already at -100 / 40: the rest is still queued
+        a.recenter(targetX: -100, targetY: 40, now: 0)
+        a.add(dx: -20, dy: 10) // arrives after the recenter
+        XCTAssertEqual(a.values(now: 1).x, 0)
+        XCTAssertEqual(a.values(now: 1).y, 0)
+    }
+
+    func testHoldKeepsValuesUntilReleased() {
+        var a = axes()
+        a.hold(x: -16384, y: 100)
+        XCTAssertEqual(a.values(now: 5).x, -16384)
+        a.release(now: 5)
+        XCTAssertEqual(a.values(now: 5).x, -16384)
+        XCTAssertEqual(a.values(now: 6).x, 0)
+    }
+
+    func testEngineRestartKeepsViewAndCenter() throws {
+        var s = Settings()
+        s.output = "joystick"
+        s.filterMinCutoff = 1000 // practically unfiltered
+        s.joystick.recenterTime = 0
+        func pose(_ yaw: Double, _ time: Double) -> Pose {
+            let data = [0, 0, 0, yaw, 0, 0, time].withUnsafeBufferPointer { Data(buffer: $0) }
+            return Pose(opentrack: data)!
+        }
+        let first = Engine(settings: s, dryRun: true)
+        first.handle(pose(5, 1))
+        first.handle(pose(25, 1.05))
+        let carry = try XCTUnwrap(first.carryover())
+        XCTAssertEqual(carry.centerYaw, 5, accuracy: 0.01)
+
+        let second = Engine(settings: s, dryRun: true)
+        second.resume(carry)
+        XCTAssertEqual(second.carryover()?.x, carry.x, "view held before the first pose")
+        second.recenter()
+        XCTAssertEqual(second.carryover()?.centerYaw, carry.centerYaw, "no pose yet: center unchanged")
+
+        let third = Engine(settings: s, dryRun: true)
+        third.resume(carry)
+        third.handle(pose(5, 2))
+        let back = try XCTUnwrap(third.carryover())
+        XCTAssertEqual(back.centerYaw, 5, accuracy: 0.01, "head pose at restart is not the new center")
+        XCTAssertEqual(back.x, 0)
+    }
+
+    func testWarthogFrame() {
+        let f = JoystickOutput.frame(x: -2, y: 0x1234, pid: JoystickOutput.warthogPID)
+        XCTAssertEqual(f.type, kIOHIDReportTypeOutput)
+        XCTAssertEqual(f.report.count, 12)
+        XCTAssertEqual(Array(f.report.prefix(6)), [0x01, UInt8(ascii: "a"), 0xFE, 0xFF, 0x34, 0x12])
+    }
+
+    func testTFlightFrame() {
+        let f = JoystickOutput.frame(x: 1, y: -1, pid: JoystickOutput.tflightPID)
+        XCTAssertEqual(f.type, kIOHIDReportTypeFeature)
+        XCTAssertEqual(f.report.count, 64)
+        XCTAssertEqual(f.report[0], 0xF2)
+    }
+
+    func testPicoSerial() {
+        XCTAssertTrue(JoystickOutput.isPicoSerial("E665983523293F36"))
+        XCTAssertFalse(JoystickOutput.isPicoSerial("00000001"))
+        XCTAssertFalse(JoystickOutput.isPicoSerial(nil))
+    }
+
+    func testSettingsDecodeJoystick() throws {
+        let json = #"{"output": "joystick", "joystick": {"fullScaleX": 25, "invertY": true}}"#
+        let s = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+        XCTAssertTrue(s.isJoystickOutput)
+        XCTAssertEqual(s.joystick.fullScaleX, 25)
+        XCTAssertNil(s.joystick.fullScaleY)
+        XCTAssertEqual(s.joystick.rangeY, Settings.Joystick().rangeY, "missing keys keep defaults")
+        XCTAssertTrue(s.joystick.invertY)
+        XCTAssertEqual(s.joystickScaled.fullScaleX, 25, "counts set in the profile win over the range")
+        let old = try JSONDecoder().decode(Settings.self, from: Data("{}".utf8))
+        XCTAssertFalse(old.isJoystickOutput, "old profiles stay on mouse output")
+    }
+
+    func testRangeGivesFullDeflectionAtThatAngle() throws {
+        var s = Settings()
+        s.yaw.gain = 34
+        s.yaw.deadzone = 1
+        s.yaw.invert = true
+        s.joystick.rangeX = 40
+        s.joystick.rangeY = 25
+        let full = try XCTUnwrap(s.joystickScaled.fullScaleX)
+        var straight = s.yaw
+        straight.invert = false
+        XCTAssertEqual(full, Mapper.shape(40, axis: straight), accuracy: 1e-9)
+        XCTAssertGreaterThan(full, 0, "an inverted axis still gives a positive scale")
+        XCTAssertEqual(try XCTUnwrap(s.joystickScaled.fullScaleY), Mapper.shape(25, axis: s.pitch), accuracy: 1e-9)
+    }
+
+    func testJoystickTuningWritesProfile() throws {
+        var root: [String: Any] = ["output": "mouse", "joystick": ["fullScaleX": 4500, "keepalive": 0.2],
+                                   "yaw": ["gain": 34]]
+        var t = JoystickTuning(settings: Settings())
+        XCTAssertFalse(t.enabled)
+        t.enabled = true
+        t.rangeX = 33.4
+        t.rangeY = 200
+        t.invertY = true
+        JoystickTuning.apply(t, to: &root)
+        XCTAssertEqual(root["output"] as? String, "joystick")
+        let j = try XCTUnwrap(root["joystick"] as? [String: Any])
+        XCTAssertEqual(j["rangeX"] as? Double, 33)
+        XCTAssertEqual(j["rangeY"] as? Double, JoystickTuning.rangeLimits.upperBound)
+        XCTAssertEqual(j["invertY"] as? Bool, true)
+        XCTAssertNil(j["fullScaleX"], "old counts would override the range")
+        XCTAssertEqual(j["keepalive"] as? Double, 0.2, "other keys are kept")
+        XCTAssertNotNil(root["yaw"])
+    }
+
+    func testJoystickSpeedKeysChangeRange() {
+        var t = JoystickTuning(settings: Settings())
+        t.rangeX = 45
+        t.rangeY = 10
+        let faster = t.stepped(faster: true)
+        XCTAssertEqual(faster.rangeX, 39)
+        XCTAssertEqual(faster.rangeY, 10, "stops at the limit")
+        XCTAssertEqual(t.stepped(faster: false).rangeX, 52)
+    }
+}

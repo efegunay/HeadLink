@@ -1,0 +1,61 @@
+{
+  "filterBeta": 0.05,
+  "filterMinCutoff": 0.3,
+  "gapGlide": 0.25,
+  "gazeCountsPerScreen": 450,
+  "joystick": {
+    "invertX": false,
+    "invertY": false,
+    "keepalive": 0.1,
+    "rangeX": 45,
+    "rangeY": 30
+  },
+  "mouseSuspend": 1.5,
+  "output": "joystick",
+  "outputHz": 250,
+  "outputSpan": 0.017,
+  "outputSpring": 0.04,
+  "pitch": {
+    "deadzone": 0.3,
+    "exponent": 1.3,
+    "gain": 100,
+    "hysteresis": 0,
+    "invert": false,
+    "precisionFactor": 0.35,
+    "range": 20,
+    "smoothing": 0.6
+  },
+  "playoutDelay": 0.03,
+  "port": 4242,
+  "precisionFactor": 0.25,
+  "precisionMaxSpeed": 200,
+  "precisionMode": "scale",
+  "precisionRange": 6,
+  "precisionSmoothingScale": 0.5,
+  "predictTime": 0.03,
+  "recenterButton": {
+    "button": 11,
+    "device": "T.Flight"
+  },
+  "recenterKeys": [],
+  "releaseDecay": 0.8,
+  "smoothingTime": 2.0,
+  "targetBundleID": "com.nvidia.gfnpc.mall",
+  "yaw": {
+    "deadzone": 0.3,
+    "exponent": 1.3,
+    "gain": 100,
+    "hysteresis": 0,
+    "invert": false,
+    "range": 30,
+    "smoothing": 0.6
+  },
+  "zoom": {
+    "deadzone": 1.5,
+    "enabled": false,
+    "gain": 1,
+    "invert": true,
+    "limit": 15,
+    "maxStepsPerSecond": 20
+  }
+}

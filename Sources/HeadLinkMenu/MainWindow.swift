@@ -92,7 +92,7 @@ struct MainView: View {
         case .status:
             OverviewPane(model: model)
         case .tuning:
-            TuningView(model: model, tuning: model.tuning)
+            TuningView(model: model, tuning: model.tuning, joystick: model.joystickTuning)
                 // New sliders for another profile or the other source's settings.
                 .id("\(model.selectedProfile ?? "")|\(model.poseSource.rawValue)")
                 .onAppear { model.beginTuning() }

@@ -101,6 +101,8 @@ public struct ControlStatus: Codable, Sendable {
     public var networkJitter: Double?
     /// The profile sizes the buffer automatically (`Settings.autoPlayout`).
     public var autoPlayout: Bool?
+    /// Joystick output: the connected Pico's name, "" while none is found; nil in mouse output.
+    public var joystick: String?
 
     public init() {}
 }

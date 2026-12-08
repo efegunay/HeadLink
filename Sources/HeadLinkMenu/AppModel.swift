@@ -66,6 +66,8 @@ final class AppModel: ObservableObject {
     @Published var mainTab: MainTab = .status
     /// Slider values when the tuning window opened ("Undo Changes").
     private(set) var tuningAtOpen = Tuning(settings: Settings())
+    private(set) var joystickAtOpen = JoystickTuning(settings: Settings())
+    private var joystickTask: Task<Void, Never>?
     private var tuningTask: Task<Void, Never>?
 
     /// Phone pairing key (see `Pairing`); nil = pairing off. The app owns it and keeps the
@@ -346,7 +348,29 @@ final class AppModel: ObservableObject {
     func openTuning() { openMainWindow(tab: .tuning) }
 
     /// Tuning tab shown: remember the values for "Undo Changes".
-    func beginTuning() { tuningAtOpen = tuning }
+    func beginTuning() {
+        tuningAtOpen = tuning
+        joystickAtOpen = joystickTuning
+    }
+
+    // MARK: - Joystick output
+
+    var joystickTuning: JoystickTuning { JoystickTuning(settings: settings) }
+
+    /// Control moved: save shortly after it stops (as `scheduleTuning`).
+    func scheduleJoystick(_ new: JoystickTuning) {
+        joystickTask?.cancel()
+        joystickTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.applyJoystick(new)
+        }
+    }
+
+    private func applyJoystick(_ new: JoystickTuning) {
+        guard selectedProfile != nil, new != joystickTuning else { return }
+        editSelectedProfile { JoystickTuning.apply(new, to: &$0) }
+    }
 
     /// Slider moved: save shortly after it stops, so dragging does not rewrite the file 60 times a second.
     func scheduleTuning(_ new: Tuning) {
@@ -377,6 +401,18 @@ final class AppModel: ObservableObject {
     /// "Funk" means the limit was reached.
     func changeSpeed(faster: Bool) {
         guard selectedProfile != nil else { return }
+        if settings.isJoystickOutput {
+            // Joystick: the look range is the "speed" (less head turn for the same view).
+            let new = joystickTuning.stepped(faster: faster)
+            guard new != joystickTuning else {
+                NSSound(named: "Funk")?.play()
+                return
+            }
+            joystickTask?.cancel()
+            applyJoystick(new)
+            NSSound(named: faster ? "Tink" : "Pop")?.play()
+            return
+        }
         let factor = faster ? 1.15 : 1 / 1.15
         var new = tuning
         func step(_ gain: Double) -> Double {
