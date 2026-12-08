@@ -50,6 +50,19 @@ works. Never run `install.sh`, `uninstall.sh`, the release scripts or `sudo` wit
 - Do not edit `Vendor/` (third-party; pinned to the driver version in `scripts/vhid.env`).
 - `configs/dcs.json` is tuned in play; do not change its values unless asked.
 
+## Code graph (Graphify, experimental)
+Skip this section entirely when the environment has `GRAPHIFY_OFF=1` (A/B measurement runs).
+- If `graphify-out/graph.json` exists, ask the graph before the first grep or file read for a
+  "where/who calls/what depends on" question: `graphify def NAME`, `graphify callers NAME`,
+  `graphify importers FILE`, `graphify outline FILE`, `graphify query "<question>" --budget 1500`.
+  Then read only the lines it points to.
+- The graph is a hint, not the truth: it misses typealiases, some constructor calls and anything
+  in headers it cannot parse. `callers` already cross-checks with rg; for anything else, confirm
+  with grep before changing code.
+- Local only. Never add the hosted MCP (`api.graphify.com`) and never run an LLM backend
+  (`GRAPHIFY_BACKEND=none`). After code changes, `graphify update .` (no LLM, ~1 s).
+- Log `graphify on/off` in the task log line so the two can be compared.
+
 ## Code style
 - Swift, 4-space indent, `///` doc comments that explain *why* (units in the comment: s, °, counts).
 - Logic goes in HeadLinkCore with an XCTest; UI and OS glue stay thin.
