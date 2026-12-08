@@ -68,6 +68,17 @@ Skip this section entirely when the environment has `GRAPHIFY_OFF=1` (A/B measur
 - Match the surrounding code; no new dependencies without asking.
 
 ## Git
+- One clone on the Mac, based on `origin/main`. Every task gets its own branch from
+  `origin/main`: `feat/<topic>`, `fix/<topic>` or `chore/<topic>`; one branch, one task.
+- A parallel task gets a worktree next to the clone, `../HeadLink-<topic>`. Remove the worktree
+  (`git worktree remove`) once its branch is merged or dropped.
+- Dropped or stale work is kept as `archive/<YYYY-MM-DD>-<topic>` and never merged into main.
+  Do not delete archive branches.
+- Private notes stay in the working folder but out of git through `.git/info/exclude` (local,
+  never pushed), not `.gitignore`. Do not commit them, and keep local signing settings
+  (Xcode team, bundle id) out of commits.
+- Push and open PRs only when the owner says so. The clone's push URL is disabled on purpose;
+  do not change it unless asked.
 - Commit subject in imperative mood, under ~70 chars ("Add …", "Fix …"), body says what and why.
 - One logical change per commit. Work on a branch and open a PR; never force-push or rewrite main.
 - Before opening a PR, run the `reviewer` agent on the diff and fix BLOCKING findings.
