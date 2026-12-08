@@ -8,9 +8,10 @@
 input="$(cat)"
 path="$(printf '%s' "$input" | grep -oE '"(file_path|notebook_path)" *: *"[^"]*"' | head -1 | sed -E 's/.*: *"([^"]*)"/\1/')"
 [ -n "$path" ] || exit 0
-printf '%s' "$path" | grep -Eq '(^|/)Tests/|Tests?\.swift$' || exit 0
-[ -e "$path" ] || exit 0
+printf '%s' "$path" | grep -Eq '(^|/)Tests/' || exit 0
 root="${CLAUDE_PROJECT_DIR:-.}"
+case "$path" in /*) ;; *) path="$root/$path" ;; esac
+[ -e "$path" ] || exit 0
 [ "${CLAUDE_ALLOW_TEST_EDITS:-}" = "1" ] && exit 0
 [ -e "$root/.claude/allow-test-edits" ] && exit 0
 cat >&2 <<MSG
