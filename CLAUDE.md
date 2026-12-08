@@ -17,11 +17,27 @@ User docs: README.md. Release steps: RELEASING.md.
 - Test: `swift test` (XCTest, `Tests/HeadLinkCoreTests`)
 - Developer install (sudo, replaces the installed daemon and app): `zsh install.sh`
 - Release (signs and notarizes, needs Apple credentials): `scripts/make-pkg.sh <version>`, `scripts/ios-release.sh <version>`
-- No linter or formatter is configured. No CI.
+- No linter or formatter is configured.
+- CI (`.github/workflows/ci.yml`): `swift build`, `swift test` and an unsigned iOS build on
+  every PR, on GitHub's macOS runner.
 
 Cloud (Linux) sessions cannot build or test: every target imports macOS frameworks. Say so in
-the PR ("not built or tested; needs `swift build && swift test` on a Mac") instead of claiming
-it works. Never run `install.sh`, the release scripts, or `sudo` commands without being asked.
+the PR ("not built or tested; CI runs it") and read the PR's CI result instead of claiming it
+works. Never run `install.sh`, the release scripts, or `sudo` commands without being asked.
+
+## Done means
+- Run the brief's acceptance command (on a Mac, or let CI run it) and quote the result in the PR.
+- The PR's CI is green. Red: fix it, at most 2 rounds, then stop and report what fails.
+- Existing tests are locked (`.claude/hooks/test-lock.sh` guards `Tests/`). Fix code, not tests,
+  unless the brief says "Tests: may change". New test files are fine.
+
+## Risky areas (say so in the brief; reviewer looks harder)
+- Root daemon: `Sources/headlink/Daemon.swift`, `Sources/headlink/main.swift`.
+- Network input and pairing: `Sources/HeadLinkCore/UDPReceiver.swift`, `Pairing.swift`,
+  `iOS/HeadLinkPhone/PhonePairing.swift`.
+- Control channel (127.0.0.1 + token): `Sources/HeadLinkCore/Control.swift`.
+- Mouse/HID output: `Sources/HeadLinkCore/MouseOutput.swift`, `Sources/VirtualHIDBridge/`.
+- Privileged and release scripts: `install.sh`, `uninstall.sh`, `scripts/`.
 
 ## Rules that are easy to get wrong
 - Pairing packet format is duplicated: `Sources/HeadLinkCore/Pairing.swift` and

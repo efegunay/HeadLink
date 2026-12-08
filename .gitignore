@@ -9,3 +9,4 @@ trace*.txt
 daemon-sample*.txt
 __pycache__/
 build/
+.claude/allow-test-edits
