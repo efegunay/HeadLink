@@ -173,11 +173,18 @@ public struct Settings: Codable, Sendable {
         /// Counts for full X / Y deflection. Set: used instead of the ranges (old profiles, tests).
         public var fullScaleX: Double?
         public var fullScaleY: Double?
+        /// Looking down reaches full deflection at `rangeY × downRangeFactor` degrees: below 1
+        /// makes looking down easier (less head tilt) while looking up stays the same.
+        /// Clamped to 0.3...3.
+        public var downRangeFactor: Double = 1
+        /// Counts for full downward deflection; filled in by `joystickScaled` (nil: `fullScaleY`).
+        public var fullScaleDown: Double?
         /// Flip an axis (Y: screen convention, head up = negative counts).
         public var invertX = false
         public var invertY = false
-        /// Resend the current values at least this often (s) so the Pico, which centers after
-        /// 0.5 s without input, holds the view while paused.
+        /// Unused: the engine now writes a frame every output tick, which also keeps the Pico
+        /// (it centers after 0.5 s without input) holding the view. Still decoded so profiles
+        /// that set it keep loading.
         public var keepalive: Double = 0.1
         /// Duration (s) of the eased move to the new view after recenter or a profile change.
         public var recenterTime: Double = 0.5
@@ -185,7 +192,7 @@ public struct Settings: Codable, Sendable {
         public init() {}
 
         private enum CodingKeys: String, CodingKey {
-            case rangeX, rangeY, fullScaleX, fullScaleY, invertX, invertY, keepalive, recenterTime
+            case rangeX, rangeY, downRangeFactor, fullScaleX, fullScaleY, invertX, invertY, keepalive, recenterTime
         }
 
         /// Missing keys keep their defaults.
@@ -194,6 +201,7 @@ public struct Settings: Codable, Sendable {
             let d = Joystick()
             rangeX = try c.decodeIfPresent(Double.self, forKey: .rangeX) ?? d.rangeX
             rangeY = try c.decodeIfPresent(Double.self, forKey: .rangeY) ?? d.rangeY
+            downRangeFactor = try c.decodeIfPresent(Double.self, forKey: .downRangeFactor) ?? d.downRangeFactor
             fullScaleX = try c.decodeIfPresent(Double.self, forKey: .fullScaleX)
             fullScaleY = try c.decodeIfPresent(Double.self, forKey: .fullScaleY)
             invertX = try c.decodeIfPresent(Bool.self, forKey: .invertX) ?? d.invertX
@@ -203,8 +211,8 @@ public struct Settings: Codable, Sendable {
         }
     }
 
-    /// Joystick settings with `fullScaleX/Y` filled in: the counts the head mapping produces at
-    /// `rangeX/Y` degrees, unless the profile sets counts directly.
+    /// Joystick settings with `fullScaleX/Y/Down` filled in: the counts the head mapping produces
+    /// at `rangeX/Y` (and `rangeY × downRangeFactor`) degrees, unless the profile sets counts directly.
     public var joystickScaled: Joystick {
         var j = joystick
         func counts(_ degrees: Double, _ axis: Axis) -> Double {
@@ -213,7 +221,14 @@ public struct Settings: Codable, Sendable {
             return max(1, abs(Mapper.shape(degrees, axis: a)))
         }
         if j.fullScaleX == nil { j.fullScaleX = counts(j.rangeX, yaw) }
-        if j.fullScaleY == nil { j.fullScaleY = counts(j.rangeY, pitch) }
+        let down = j.downRangeFactor.isFinite ? min(max(j.downRangeFactor, 0.3), 3) : 1
+        if j.fullScaleY == nil {
+            j.fullScaleY = counts(j.rangeY, pitch)
+            j.fullScaleDown = counts(j.rangeY * down, pitch)
+        } else if let full = j.fullScaleY, down != 1 {
+            // Counts set directly (no degrees to go through the curve): scale linearly.
+            j.fullScaleDown = full * down
+        }
         return j
     }
 

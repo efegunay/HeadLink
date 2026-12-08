@@ -4,6 +4,7 @@
   "gapGlide": 0.25,
   "gazeCountsPerScreen": 450,
   "joystick": {
+    "downRangeFactor": 0.7,
     "invertX": false,
     "invertY": false,
     "keepalive": 0.1,
@@ -16,8 +17,8 @@
   "outputSpan": 0.017,
   "outputSpring": 0.04,
   "pitch": {
-    "deadzone": 0.3,
-    "exponent": 1.3,
+    "deadzone": 0.5,
+    "exponent": 2.4,
     "gain": 100,
     "hysteresis": 0,
     "invert": false,
@@ -43,7 +44,7 @@
   "targetBundleID": "com.nvidia.gfnpc.mall",
   "yaw": {
     "deadzone": 0.3,
-    "exponent": 1.3,
+    "exponent": 1.8,
     "gain": 100,
     "hysteresis": 0,
     "invert": false,

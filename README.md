@@ -219,6 +219,10 @@ the default; `headlink dump-config` prints every setting with its default value.
 | `recenterKeys` | Keys tapped on recenter (e.g. the game's "view center" key) |
 | `targetBundleID` | Only move the mouse while this app is frontmost |
 | `allowedSender` | Optional: accept poses only from this IP |
+| `output` | `"mouse"` (default) or `"joystick"`: absolute camera axes through the HeadLink Pico |
+| `joystick.rangeX`, `joystick.rangeY` | Joystick output: head turn (degrees) for full deflection sideways / up and down |
+| `joystick.downRangeFactor` | Joystick output: looking down reaches full deflection at `rangeY` × this (default 1; e.g. 0.7 = looking down is easier, looking up unchanged) |
+| `joystick.invertX`, `joystick.invertY` | Joystick output: reverse an axis |
 | `camera` | Settings used instead when the source is the Mac camera, e.g. `"camera": {"filterMinCutoff": 0.3, "yaw": {"deadzone": 0.5}}`. Overrides only the keys it lists (axes key by key). Without it the camera gets a steadier filter and a little more dead zone and smoothing. Tuning edits this section while the source is Mac Camera |
 | `airpods` | Same as `camera`, for the AirPods source. Without it AirPods use the iPhone settings, plus `"gapThreshold": 0.35` (AirPods skip a few samples now and then; shorter holes are not treated as lost tracking), `"maxPlayoutDelay": 0.06` and `"predictTime": 0.06` (Bluetooth stalls are bridged by prediction instead of a long buffer) |
 

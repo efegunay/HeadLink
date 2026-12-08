@@ -33,7 +33,8 @@ public final class Engine {
     private let joystick = JoystickOutput()
     private var joyAxes: JoystickAxes
     private var lastJoy: (x: Int16, y: Int16)?
-    private var lastJoySend = -Double.infinity
+    /// Frames handed to the Pico (or logged in a dry run); for tests.
+    private(set) var joyFramesSent = 0
     private var paused = false
     private var active = true
     /// Physical mouse in use: no output until this time (see `Settings.mouseSuspend`).
@@ -172,7 +173,7 @@ public final class Engine {
         receiver.start()
         self.receiver = receiver
 
-        // Joystick output always needs the timer (smooth steps + keepalive).
+        // Joystick output always needs the timer (it writes a frame every tick).
         let outputHz = settings.outputHz > 0 ? settings.outputHz : (settings.isJoystickOutput ? 100 : 0)
         if outputHz > 0 {
             let hz = outputHz
@@ -465,18 +466,22 @@ public final class Engine {
         if settings.isJoystickOutput { sendJoystick(now: now) }
     }
 
-    /// Writes the axes when they changed, or as keepalive so the Pico holds the view (queue).
-    private func sendJoystick(now: Double) {
+    /// Writes the axes on every tick, changed or not (queue; internal for tests).
+    ///
+    /// The Pico's own smoothing is turned off on connect (`JoystickOutput.picoSetup`), so it
+    /// shows each frame as it arrives: a steady frame stream keeps it in step with this
+    /// timer, and a lost frame is replaced one tick later. 250 frames/s is nothing for USB.
+    func sendJoystick(now: Double) {
         let v = joyAxes.values(now: now)
         let changed = lastJoy.map { $0.x != v.x || $0.y != v.y } ?? true
-        guard changed || now - lastJoySend >= settings.joystick.keepalive else { return }
-        lastJoySend = now
         lastJoy = v
-        if trace { log?(String(format: "joy t %.4f x %d y %d", now, v.x, v.y)) }
+        joyFramesSent += 1
+        if trace && changed { log?(String(format: "joy t %.4f x %d y %d", now, v.x, v.y)) }
         if dryRun {
             if changed && !trace { log?("joystick x=\(v.x) y=\(v.y)") }
-        } else if !joystick.send(x: v.x, y: v.y, now: now) {
-            lastJoy = nil // resend once the Pico is back
+        } else {
+            // A failed write (Pico gone) is simply retried with the next tick's frame.
+            joystick.send(x: v.x, y: v.y, now: now)
         }
     }
 

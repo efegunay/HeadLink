@@ -7,7 +7,8 @@ import IOKit.hid
 /// The Pico runs in HID-only mode: we write axis frames into the stick's own HID
 /// output report (Warthog 044f:0402: report 1, 11 bytes) or feature report
 /// (T.Flight Hotas One 044f:b68d: report 0xF2, 63 bytes). Frame: 'a', int16 x LE,
-/// int16 y LE. The Pico smooths to 250 Hz and glides to center after 0.5 s of silence.
+/// int16 y LE. On connect we turn the Pico's smoothing off (`picoSetup`); it glides to
+/// center after 0.5 s of silence.
 ///
 /// The device is opened non-exclusively so GeForce NOW keeps reading it. A real
 /// Thrustmaster stick with the same VID:PID is skipped: the Pico's serial number is
@@ -59,12 +60,31 @@ public final class JoystickOutput {
     /// HID report carrying one axis frame; byte 0 is the report ID.
     static func frame(x: Int16, y: Int16, pid: Int) -> (type: IOHIDReportType, report: [UInt8]) {
         let ux = UInt16(bitPattern: x), uy = UInt16(bitPattern: y)
-        let payload: [UInt8] = [UInt8(ascii: "a"), UInt8(ux & 0xFF), UInt8(ux >> 8), UInt8(uy & 0xFF), UInt8(uy >> 8)]
-        if pid == tflightPID {
-            return (kIOHIDReportTypeFeature, [0xF2] + payload + [UInt8](repeating: 0, count: 63 - payload.count))
-        }
-        return (kIOHIDReportTypeOutput, [0x01] + payload + [UInt8](repeating: 0, count: 11 - payload.count))
+        return report([UInt8(ascii: "a"), UInt8(ux & 0xFF), UInt8(ux >> 8), UInt8(uy & 0xFF), UInt8(uy >> 8)], pid: pid)
     }
+
+    /// HID report carrying one text command (zero padded, no newline needed).
+    static func command(_ text: String, pid: Int) -> (type: IOHIDReportType, report: [UInt8]) {
+        report(Array(text.utf8), pid: pid)
+    }
+
+    /// Payload in the identity's report: Warthog output report 1 (11 bytes),
+    /// T.Flight feature report 0xF2 (63 bytes). Longer payloads are cut.
+    private static func report(_ payload: [UInt8], pid: Int) -> (type: IOHIDReportType, report: [UInt8]) {
+        let (type, id, length) = pid == tflightPID
+            ? (kIOHIDReportTypeFeature, UInt8(0xF2), 63)
+            : (kIOHIDReportTypeOutput, UInt8(0x01), 11)
+        let body = Array(payload.prefix(length))
+        return (type, [id] + body + [UInt8](repeating: 0, count: length - body.count))
+    }
+
+    /// Sent once after each connect. "M 0" turns the Pico's own output smoothing off: the
+    /// engine already smooths and writes every tick, and the Pico's automatic window learns
+    /// the host interval from the frames, so after the head was still it smoothed the first
+    /// ~0.1 s of every new movement over 60 ms. The Pico does not save it and is back to
+    /// automatic after a reboot, but a reboot re-enumerates USB: our next write fails, we
+    /// reconnect and send it again.
+    static let picoSetup = ["M 0"]
 
     static func isPicoSerial(_ serial: String?) -> Bool {
         guard let serial, serial.count == 16 else { return false }
@@ -96,6 +116,15 @@ public final class JoystickOutput {
         }
         device = dev
         pid = Self.intProperty(dev, kIOHIDProductIDKey)
+        for text in Self.picoSetup {
+            let cmd = Self.command(text, pid: pid)
+            let rc = cmd.report.withUnsafeBufferPointer { buf in
+                IOHIDDeviceSetReport(dev, cmd.type, CFIndex(cmd.report[0]), buf.baseAddress!, buf.count)
+            }
+            if rc != kIOReturnSuccess {
+                log?("joystick setup \"\(text)\" failed" + String(format: " (0x%08x)", UInt32(bitPattern: rc)))
+            }
+        }
         let name = Self.stringProperty(dev, kIOHIDProductKey) ?? "?"
         connectedName = String(format: "%@ 044f:%04x", name, pid)
         log?("joystick connected: \(connectedName ?? "")")
@@ -182,7 +211,10 @@ public struct JoystickAxes {
     public mutating func values(now: Double) -> (x: Int16, y: Int16) {
         if isHolding { return (Int16(fromX), Int16(fromY)) }
         let x = Self.scale(sumX - baseX, full: settings.fullScaleX ?? 0, invert: settings.invertX)
-        let y = Self.scale(sumY - baseY, full: settings.fullScaleY ?? 0, invert: settings.invertY)
+        // Positive counts = looking down (screen y), which may have its own range.
+        let dy = sumY - baseY
+        let fullY = dy > 0 ? (settings.fullScaleDown ?? settings.fullScaleY ?? 0) : (settings.fullScaleY ?? 0)
+        let y = Self.scale(dy, full: fullY, invert: settings.invertY)
         guard let start = glideStart else { return (x, y) }
         let t = settings.recenterTime > 0 ? max(0, (now - start) / settings.recenterTime) : 1
         if t >= 1 {

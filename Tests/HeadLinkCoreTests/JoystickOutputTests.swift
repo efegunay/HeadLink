@@ -1,4 +1,5 @@
 import XCTest
+import IOKit.hid
 @testable import HeadLinkCore
 
 final class JoystickOutputTests: XCTestCase {
@@ -161,5 +162,67 @@ final class JoystickOutputTests: XCTestCase {
         XCTAssertEqual(faster.rangeX, 39)
         XCTAssertEqual(faster.rangeY, 10, "stops at the limit")
         XCTAssertEqual(t.stepped(faster: false).rangeX, 52)
+    }
+
+    func testCommandReportCarriesZeroPaddedText() {
+        let w = JoystickOutput.command("M 0", pid: JoystickOutput.warthogPID)
+        XCTAssertEqual(w.type, kIOHIDReportTypeOutput)
+        XCTAssertEqual(w.report, [0x01, 0x4D, 0x20, 0x30] + [UInt8](repeating: 0, count: 8))
+        let t = JoystickOutput.command("M 0", pid: JoystickOutput.tflightPID)
+        XCTAssertEqual(t.type, kIOHIDReportTypeFeature)
+        XCTAssertEqual(t.report.count, 64)
+        XCTAssertEqual(Array(t.report.prefix(4)), [0xF2, 0x4D, 0x20, 0x30])
+        XCTAssertEqual(JoystickOutput.command(String(repeating: "N", count: 20), pid: JoystickOutput.warthogPID).report.count, 12,
+                       "long text is cut to the report size")
+    }
+
+    func testPicoSmoothingTurnedOffOnConnect() {
+        XCTAssertEqual(JoystickOutput.picoSetup, ["M 0"])
+    }
+
+    func testJoystickFrameWrittenEveryTickEvenWhenUnchanged() {
+        var s = Settings()
+        s.output = "joystick"
+        let engine = Engine(settings: s, dryRun: true)
+        engine.sendJoystick(now: 1.000)
+        engine.sendJoystick(now: 1.004)
+        engine.sendJoystick(now: 1.008)
+        XCTAssertEqual(engine.joyFramesSent, 3)
+    }
+
+    func testLookingDownHasItsOwnRange() {
+        var s = Settings.Joystick()
+        s.fullScaleX = 100
+        s.fullScaleY = 100
+        s.fullScaleDown = 50
+        var a = JoystickAxes(settings: s)
+        a.add(dx: 0, dy: 25) // down: half of the down range
+        XCTAssertEqual(a.values(now: 0).y, 16384)
+        a.add(dx: 0, dy: -50) // up 25: a quarter of the normal range
+        XCTAssertEqual(a.values(now: 0).y, -8192)
+    }
+
+    func testDownRangeFactorScalesThroughTheCurve() {
+        var s = Settings()
+        s.pitch.deadzone = 0
+        s.pitch.exponent = 1
+        s.pitch.range = 20
+        s.pitch.gain = 100
+        s.joystick.rangeY = 30
+        s.joystick.downRangeFactor = 0.5
+        let j = s.joystickScaled
+        XCTAssertEqual(j.fullScaleY ?? 0, 3000, accuracy: 0.5)
+        XCTAssertEqual(j.fullScaleDown ?? 0, 1500, accuracy: 0.5)
+        s.joystick.downRangeFactor = 1
+        XCTAssertEqual(s.joystickScaled.fullScaleDown ?? 0, 3000, accuracy: 0.5, "factor 1: same as up")
+        s.joystick.downRangeFactor = 0.01
+        XCTAssertEqual(s.joystickScaled.fullScaleDown ?? 0, 900, accuracy: 0.5, "clamped to 0.3")
+    }
+
+    func testDownRangeFactorDecodesWithDefault() throws {
+        let old = try JSONDecoder().decode(Settings.Joystick.self, from: Data(#"{"rangeY": 35}"#.utf8))
+        XCTAssertEqual(old.downRangeFactor, 1)
+        let new = try JSONDecoder().decode(Settings.Joystick.self, from: Data(#"{"downRangeFactor": 0.7}"#.utf8))
+        XCTAssertEqual(new.downRangeFactor, 0.7)
     }
 }
