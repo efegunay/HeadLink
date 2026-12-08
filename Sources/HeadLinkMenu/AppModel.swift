@@ -532,6 +532,7 @@ final class AppModel: ObservableObject {
             }
         }
         send(.recenter)
+        if #available(macOS 14.0, *), poseSource == .airpods { (airpods as? AirPodsSource)?.recenter() }
     }
 
     /// Gaze accuracy experiment: pauses mouse output, records a trace with eye data and

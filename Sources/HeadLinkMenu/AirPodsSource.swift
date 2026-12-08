@@ -67,6 +67,11 @@ final class AirPodsSource: NSObject, CMHeadphoneMotionManagerDelegate, @unchecke
         }
     }
 
+    /// The user recentered: drift correction now pulls toward this pose.
+    func recenter() {
+        dispatchQueue.async { self.pose.recenter() }
+    }
+
     // MARK: - CMHeadphoneMotionManagerDelegate (any thread)
 
     func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
