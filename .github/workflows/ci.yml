@@ -1,0 +1,43 @@
+# Build and test gate for every PR and push to main. Cloud agents cannot build this repo
+# (macOS frameworks only), so this run is the proof a change works. Public repo: free runners.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: macOS build and test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
+
+  ios:
+    name: iOS app build (unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        # Signing is off: CI only proves the app compiles. Releases use scripts/ios-release.sh.
+        run: |
+          xcodebuild -project iOS/HeadLinkPhone.xcodeproj -target HeadLinkPhone \
+            -configuration Debug -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build

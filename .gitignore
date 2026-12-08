@@ -9,3 +9,5 @@ trace*.txt
 daemon-sample*.txt
 __pycache__/
 build/
+# Claude Code: per-session opt-in to edit existing tests (see .claude/hooks/test-lock.sh)
+.claude/allow-test-edits

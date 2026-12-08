@@ -8,9 +8,11 @@ and a base branch; review `git diff <base>...HEAD` plus any uncommitted changes.
 
 Check in this order:
 1. Was the task actually done? Check every "done when" item one by one.
-2. Is the verification real? Do not trust the author's "tests passed". On macOS run
-   `swift build && swift test` yourself. On Linux you cannot build: say "not verified" instead.
-3. Scope: files touched that should not have been, or unrequested changes.
+2. Is the verification real? Do not trust the author's "tests passed". On macOS run the
+   acceptance command and `swift build && swift test` yourself. On Linux you cannot build: read
+   the PR's CI result if there is one, otherwise say "not verified".
+3. Scope: files touched that should not have been, or unrequested changes. A changed existing
+   test file without "Tests: may change" in the brief is BLOCKING.
 4. Bugs and regressions: logic errors, edge cases (units, sign, wraparound, NaN), broken behavior.
 5. Project rules in CLAUDE.md, especially: Pairing.swift and PhonePairing.swift changed together;
    new settings decode with defaults; nothing in Vendor/; daemon input still validated and clamped.
