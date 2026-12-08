@@ -13,6 +13,7 @@ path="$(printf '%s' "$input" | grep -oE '"(file_path|notebook_path)" *: *"[^"]*"
 root="${CLAUDE_PROJECT_DIR:-.}"
 # Match the path relative to the repo, so a repo that lives under e.g. ~/test/ is not all "tests".
 rel="${path#"$root"/}"
+rel="${rel#./}"
 printf '%s' "$rel" | grep -Eq "$TEST_RE" || exit 0
 case "$path" in /*) ;; *) path="$root/$path" ;; esac
 [ -e "$path" ] || exit 0
