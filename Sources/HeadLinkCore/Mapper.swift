@@ -198,7 +198,7 @@ public struct Mapper {
         let v = axis.invert ? -degrees : degrees
         let magnitude = max(0, abs(v) - axis.deadzone)
         guard magnitude > 0, axis.range > 0 else { return 0 }
-        let curved = pow(magnitude / axis.range, axis.exponent) * axis.range
+        let curved = ResponseCurve(axis: axis).value(magnitude / axis.range) * axis.range
         var counts = curved * axis.gain
         if let limit = axis.limit { counts = min(counts, limit) }
         return v < 0 ? -counts : counts

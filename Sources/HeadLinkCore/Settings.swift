@@ -7,9 +7,9 @@ public struct Settings: Codable, Sendable {
         public var gain: Double
         /// Degrees around center that are ignored.
         public var deadzone: Double
-        /// Response curve exponent: 1 = linear, >1 = finer near center.
+        /// Response curve exponent: 1 = linear, >1 = finer near center (strength of `curve`).
         public var exponent: Double
-        /// Degrees at which the curve reaches 1:1 (normalization range for the exponent).
+        /// Degrees past the dead zone where the curve ends (output there = range × gain counts).
         public var range: Double
         public var invert: Bool
         /// Max camera offset in mouse counts per side (the game's view limit).
@@ -24,6 +24,12 @@ public struct Settings: Codable, Sendable {
         public var precisionFactor: Double? = nil
         /// Accela-style smoothing threshold in degrees (see `AccelaFilter`). nil/0 = off.
         public var smoothing: Double? = nil
+        /// Curve kind: "power" (default; uses `exponent`), "linear", "scurve" (`exponent` = strength)
+        /// or "custom" (`curvePoints`). nil or unknown = "power". See `ResponseCurve`.
+        public var curve: String? = nil
+        /// Custom curve points `[[x, y], ...]`, both 0...1 (x: fraction of `range` past the
+        /// dead zone, y: fraction of the output at `range`). Kept when another kind is chosen.
+        public var curvePoints: [[Double]]? = nil
     }
 
     public var port: UInt16 = 4242
