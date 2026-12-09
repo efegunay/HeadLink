@@ -163,12 +163,10 @@ struct TuningView: View {
                       value: rangeBinding, range: Tuning.rangeLimits, format: "%.0f°")
             if let lookRange {
                 LabeledContent {
-                    Button("Match Look Range") {
-                        let width = lookRange - tuning.deadzone
-                        rangeBinding.wrappedValue = min(max(width, Tuning.rangeLimits.lowerBound),
-                                                        Tuning.rangeLimits.upperBound).rounded()
-                    }
-                    .disabled(abs(rangeBinding.wrappedValue + tuning.deadzone - lookRange) < 0.5)
+                    let width = min(max(lookRange - tuning.deadzone, Tuning.rangeLimits.lowerBound),
+                                    Tuning.rangeLimits.upperBound).rounded()
+                    Button("Match Look Range") { rangeBinding.wrappedValue = width }
+                        .disabled(rangeBinding.wrappedValue == width)
                 } label: {
                     Text("Joystick")
                     Text("Ends the curve where the stick reaches full deflection")
@@ -183,7 +181,7 @@ struct TuningView: View {
             Text("Curve")
         } footer: {
             Text(joystick.enabled
-                 ? "How far the stick moves as you turn your head. The grey band is the dead zone, the grey dashed line the end of the curve, the green lines full deflection (your look range), and the orange dot your head now. Power and linear curves look the same at any width; for an S-curve or a custom curve, match the width to the look range."
+                 ? "How far the stick moves as you turn your head. The grey band is the dead zone, the grey dashed line the end of the curve, the green lines full deflection (your look range), and the orange dot your head now. Power and linear curves look the same at any width; for an S-curve or a custom curve, match the width to the look range. Up / down shows looking up; a profile with downRangeFactor reaches full deflection sooner looking down."
                  : "How far the camera turns as you turn your head. The grey band is the dead zone, the dashed line the end of the curve, and the orange dot your head now. An S-curve holds the camera at its end.")
         }
     }
