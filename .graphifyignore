@@ -1,0 +1,10 @@
+# Keep vendored and generated code out of the local code graph (gitignore syntax).
+# Vendor/ alone would turn ~74 files into ~917.
+Vendor/
+vendor/
+third_party/
+node_modules/
+build/
+dist/
+.build/
+DerivedData/
