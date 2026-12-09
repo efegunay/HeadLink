@@ -12,6 +12,9 @@ struct CurveGraph: View {
     var range: Double
     /// Current head angle (°) relative to center; nil = no data.
     var headAngle: Double?
+    /// Joystick output: head angle (°, the look range) where the stick reaches full deflection.
+    /// The curve is drawn flat past it, at the "100 %" line. nil = mouse output.
+    var fullDeflection: Double? = nil
     /// Index of the custom point last touched (for "Remove Point").
     @Binding var selected: Int?
 
@@ -33,12 +36,27 @@ struct CurveGraph: View {
 
     // MARK: - Mapping
 
-    /// x domain: 0 ... a quarter past the end of the curve (degrees).
-    private var maxDegrees: Double { max(deadzone + max(range, 1) * 1.25, 1) }
+    /// x domain: 0 ... a quarter past the end of the curve, or past full deflection (degrees).
+    private var maxDegrees: Double {
+        let curveEnd = deadzone + max(range, 1) * 1.25
+        return max(curveEnd, (fullDeflection ?? 0) * 1.1, 1)
+    }
 
-    /// y domain: 0 ... the highest output shown, at least 1.1.
+    /// Curve output at full stick deflection (joystick output only).
+    private var fullLevel: Double? {
+        fullDeflection.map { curve.value(input(degrees: $0)) }
+    }
+
+    /// Output drawn at a head angle: the curve, flat past full deflection for the joystick.
+    private func shown(degrees: Double) -> Double {
+        let v = curve.value(input(degrees: degrees))
+        guard let fullLevel else { return v }
+        return min(v, fullLevel)
+    }
+
+    /// y domain: 0 ... the highest output shown, at least 1.1 (custom points reach 1).
     private var maxOutput: Double {
-        let top = curve.value(1.25)
+        let top = shown(degrees: maxDegrees)
         return max(top.isFinite ? top : 1, 1) * 1.1
     }
 
@@ -95,10 +113,23 @@ struct CurveGraph: View {
         let steps = 160
         for i in 0...steps {
             let deg = maxDegrees * Double(i) / Double(steps)
-            let p = point(degrees: deg, output: curve.value(input(degrees: deg)), in: f)
+            let p = point(degrees: deg, output: shown(degrees: deg), in: f)
             if i == 0 { line.move(to: p) } else { line.addLine(to: p) }
         }
         ctx.stroke(line, with: .color(.accentColor), lineWidth: 2)
+
+        // Joystick: full deflection.
+        if let fullDeflection, let fullLevel, fullLevel > 0 {
+            let corner = point(degrees: fullDeflection, output: fullLevel, in: f)
+            var full = Path()
+            full.move(to: CGPoint(x: f.minX, y: corner.y))
+            full.addLine(to: CGPoint(x: f.maxX, y: corner.y))
+            full.move(to: CGPoint(x: corner.x, y: f.minY))
+            full.addLine(to: CGPoint(x: corner.x, y: f.maxY))
+            ctx.stroke(full, with: .color(.green.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            ctx.draw(Text("100 %").font(.caption2).foregroundColor(.secondary),
+                     at: CGPoint(x: f.minX + 4, y: corner.y - 7), anchor: .leading)
+        }
 
         // Custom points.
         if curve.kind == .custom {
@@ -113,7 +144,7 @@ struct CurveGraph: View {
         // Live head angle.
         if let headAngle, headAngle.isFinite {
             let deg = min(abs(headAngle), maxDegrees)
-            let c = point(degrees: deg, output: curve.value(input(degrees: deg)), in: f)
+            let c = point(degrees: deg, output: shown(degrees: deg), in: f)
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.orange))
         }
     }

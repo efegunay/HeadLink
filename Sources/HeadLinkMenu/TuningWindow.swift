@@ -127,7 +127,7 @@ struct TuningView: View {
             .onChange(of: curveAxis) { _ in selectedPoint = nil }
 
             CurveGraph(curve: curve, deadzone: tuning.deadzone, range: rangeBinding.wrappedValue,
-                       headAngle: headAngle, selected: $selectedPoint)
+                       headAngle: headAngle, fullDeflection: lookRange, selected: $selectedPoint)
 
             Picker("Type", selection: kind) {
                 Text("Power").tag(ResponseCurve.Kind.power)
@@ -161,6 +161,19 @@ struct TuningView: View {
 
             sliderRow("Width", detail: "Head turn past the dead zone where the curve ends",
                       value: rangeBinding, range: Tuning.rangeLimits, format: "%.0f°")
+            if let lookRange {
+                LabeledContent {
+                    Button("Match Look Range") {
+                        let width = lookRange - tuning.deadzone
+                        rangeBinding.wrappedValue = min(max(width, Tuning.rangeLimits.lowerBound),
+                                                        Tuning.rangeLimits.upperBound).rounded()
+                    }
+                    .disabled(abs(rangeBinding.wrappedValue + tuning.deadzone - lookRange) < 0.5)
+                } label: {
+                    Text("Joystick")
+                    Text("Ends the curve where the stick reaches full deflection")
+                }
+            }
 
             Toggle("Same curve for both axes", isOn: $curvesLinked)
                 .onChange(of: curvesLinked) { linked in
@@ -169,7 +182,9 @@ struct TuningView: View {
         } header: {
             Text("Curve")
         } footer: {
-            Text("How far the camera turns as you turn your head. The grey band is the dead zone, the dashed line the end of the curve, and the orange dot your head now. An S-curve holds the camera at its end.")
+            Text(joystick.enabled
+                 ? "How far the stick moves as you turn your head. The grey band is the dead zone, the grey dashed line the end of the curve, the green lines full deflection (your look range), and the orange dot your head now. Power and linear curves look the same at any width; for an S-curve or a custom curve, match the width to the look range."
+                 : "How far the camera turns as you turn your head. The grey band is the dead zone, the dashed line the end of the curve, and the orange dot your head now. An S-curve holds the camera at its end.")
         }
     }
 
@@ -198,6 +213,12 @@ struct TuningView: View {
 
     private var rangeBinding: Binding<Double> {
         curveAxis == .yaw ? $tuning.yawRange : $tuning.pitchRange
+    }
+
+    /// Joystick output: the look range of the axis shown (°); nil for mouse output.
+    private var lookRange: Double? {
+        guard joystick.enabled else { return nil }
+        return curveAxis == .yaw ? joystick.rangeX : joystick.rangeY
     }
 
     private var headAngle: Double? {
