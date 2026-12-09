@@ -200,8 +200,8 @@ HeadLink measures how unevenly packets arrive over your Wi-Fi and sizes its jitt
 ## Profiles
 
 The bundled **DCS** profile is tuned in play. **MSFS** and **War Dogs** (`wardogs`) are
-starting points: open the game, then **HeadLink… › Tuning** and adjust speed, dead zone and
-smoothing while you play.
+starting points: open the game, then **HeadLink… › Tuning** and adjust speed, dead zone,
+curve and smoothing while you play.
 
 Profiles are JSON files in `~/Library/Application Support/HeadLink/profiles`. Any key left out uses
 the default; `headlink dump-config` prints every setting with its default value. The most useful ones:
@@ -209,7 +209,11 @@ the default; `headlink dump-config` prints every setting with its default value.
 | Key | Meaning |
 | --- | --- |
 | `yaw.gain`, `pitch.gain` | Mouse counts per degree of head turn |
-| `yaw.deadzone`, `pitch.deadzone`, `exponent` | Response curve |
+| `yaw.deadzone`, `pitch.deadzone` | Degrees around center that are ignored |
+| `yaw.curve`, `pitch.curve` | Response curve per axis: `power` (default), `linear`, `scurve` or `custom`. Edit it with the graph in HeadLink… › Tuning › Curve |
+| `yaw.exponent`, `pitch.exponent` | Curve strength for `power` and `scurve` (1 = straight line) |
+| `yaw.range`, `pitch.range` | Head turn (degrees past the dead zone) where the curve ends; an `scurve` holds the camera there |
+| `yaw.curvePoints`, `pitch.curvePoints` | Points of a `custom` curve, `[[x, y], ...]` from 0 to 1 (fraction of `range`, fraction of the output at `range`) |
 | `filterMinCutoff`, `filterBeta` | One Euro filter: lower = smoother, higher beta = less lag on fast moves |
 | `autoPlayout` | Size the jitter buffer from measured network jitter (default `true`) |
 | `playoutDelay`, `predictTime` | Starting / fixed jitter buffer and late-packet prediction (seconds); `playoutDelay: 0` turns the buffer off |

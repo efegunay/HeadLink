@@ -91,16 +91,28 @@ public enum SourceProfile {
 public struct Tuning: Equatable, Sendable {
     public var yawGain: Double
     public var pitchGain: Double
+    /// Shared by both axes (degrees).
     public var deadzone: Double
-    public var exponent: Double
+    /// Response curve of each axis, edited separately (left / right and up / down).
+    public var yawCurve: ResponseCurve
+    public var pitchCurve: ResponseCurve
+    /// Head angle past the dead zone where each curve ends (degrees; `Settings.Axis.range`).
+    public var yawRange: Double
+    public var pitchRange: Double
     public var smoothing: Double
+
+    /// Curve width slider limits (degrees).
+    public static let rangeLimits = 5.0...90.0
 
     /// - Parameter settings: the effective settings of the source being edited.
     public init(settings: Settings) {
         yawGain = settings.yaw.gain
         pitchGain = settings.pitch.gain
         deadzone = settings.yaw.deadzone
-        exponent = settings.yaw.exponent
+        yawCurve = ResponseCurve(axis: settings.yaw)
+        pitchCurve = ResponseCurve(axis: settings.pitch)
+        yawRange = settings.yaw.range
+        pitchRange = settings.pitch.range
         smoothing = settings.yaw.smoothing ?? 0
     }
 
@@ -112,19 +124,28 @@ public struct Tuning: Equatable, Sendable {
         var root = try SourceProfile.object(json)
         let sectionKey = source.sectionKey
         var target = sectionKey.map { root[$0] as? [String: Any] ?? SourceProfile.defaults(for: source, root) } ?? root
-        func axis(_ key: String, _ current: Settings.Axis, gain: Double) throws -> [String: Any] {
+        func axis(_ key: String, _ current: Settings.Axis, gain: Double,
+                  curve: ResponseCurve, range: Double) throws -> [String: Any] {
             // A source section stores only its overrides; the iPhone section needs a full axis.
             var dict = try target[key] as? [String: Any]
                 ?? (sectionKey != nil ? [:] : JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
                 ?? [:]
             dict["gain"] = SourceProfile.round(gain, 1)
             dict["deadzone"] = SourceProfile.round(tuning.deadzone, 2)
-            dict["exponent"] = SourceProfile.round(tuning.exponent, 2)
+            dict["exponent"] = SourceProfile.round(curve.exponent, 2)
             dict["smoothing"] = SourceProfile.round(tuning.smoothing, 2)
+            // Written even for "power": a source section must not inherit another source's kind.
+            dict["curve"] = curve.kind.rawValue
+            if !curve.points.isEmpty { dict["curvePoints"] = curve.storedPoints }
+            if range.isFinite {
+                dict["range"] = SourceProfile.round(min(max(range, rangeLimits.lowerBound), rangeLimits.upperBound), 1)
+            }
             return dict
         }
-        target["yaw"] = try axis("yaw", fallback.yaw, gain: tuning.yawGain)
-        target["pitch"] = try axis("pitch", fallback.pitch, gain: tuning.pitchGain)
+        target["yaw"] = try axis("yaw", fallback.yaw, gain: tuning.yawGain,
+                                 curve: tuning.yawCurve, range: tuning.yawRange)
+        target["pitch"] = try axis("pitch", fallback.pitch, gain: tuning.pitchGain,
+                                   curve: tuning.pitchCurve, range: tuning.pitchRange)
         if let sectionKey { root[sectionKey] = target } else { root = target }
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
