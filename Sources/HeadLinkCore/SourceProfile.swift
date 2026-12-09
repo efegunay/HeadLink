@@ -136,8 +136,15 @@ public struct Tuning: Equatable, Sendable {
             dict["smoothing"] = SourceProfile.round(tuning.smoothing, 2)
             // Written even for "power": a source section must not inherit another source's kind.
             dict["curve"] = curve.kind.rawValue
-            if !curve.points.isEmpty { dict["curvePoints"] = curve.storedPoints }
-            if range.isFinite {
+            if !curve.points.isEmpty {
+                dict["curvePoints"] = curve.storedPoints
+            } else if curve.kind == .custom {
+                dict["curvePoints"] = [[Double]]() // explicit: a section must not inherit points
+            } else {
+                dict["curvePoints"] = nil
+            }
+            // Only when changed, so a hand-set range outside the slider limits survives other edits.
+            if range.isFinite, abs(range - current.range) > 1e-9 {
                 dict["range"] = SourceProfile.round(min(max(range, rangeLimits.lowerBound), rangeLimits.upperBound), 1)
             }
             return dict

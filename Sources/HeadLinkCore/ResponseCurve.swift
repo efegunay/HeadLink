@@ -57,9 +57,11 @@ public struct ResponseCurve: Equatable, Sendable {
     public init(axis: Settings.Axis) {
         kind = axis.curve.flatMap(Kind.init(rawValue:)) ?? .power
         exponent = axis.exponent
-        points = (axis.curvePoints ?? []).compactMap { pair in
+        let raw = (axis.curvePoints ?? []).compactMap { pair in
             pair.count == 2 ? Point(x: pair[0], y: pair[1]) : nil
         }
+        // Sanitized here too, so the editor shows and drags exactly the points that are used.
+        points = ResponseCurve(kind: .custom, points: raw).sanitizedPoints
     }
 
     /// Points as stored in JSON (`[[x, y], ...]`), rounded to 3 decimals.
@@ -118,8 +120,11 @@ public struct ResponseCurve: Equatable, Sendable {
 
 /// Monotone cubic interpolation (Fritsch-Carlson) through (0, 0), the points, (1, 1): smooth,
 /// passes through every point and never overshoots, so a non-decreasing set of points gives
-/// a non-decreasing curve. Past 1 it continues straight with the end slope.
+/// a non-decreasing curve. Past 1 it continues straight with the end slope, capped at
+/// `maxEndSlope` so a steep last segment cannot fling the camera far past the range.
 struct Spline {
+    /// Steepest continuation past the end (output per unit of input; power 3 ends at 3).
+    static let maxEndSlope = 3.0
     private var xs: [Double] = [0]
     private var ys: [Double] = [0]
     private var tangents: [Double] = []
@@ -161,7 +166,7 @@ struct Spline {
     func value(_ u: Double) -> Double {
         guard u > 0 else { return 0 }
         let n = xs.count
-        if u >= 1 { return 1 + tangents[n - 1] * (u - 1) }
+        if u >= 1 { return 1 + min(tangents[n - 1], Self.maxEndSlope) * (u - 1) }
         var i = 0
         while i < n - 2 && u > xs[i + 1] { i += 1 }
         let h = xs[i + 1] - xs[i]

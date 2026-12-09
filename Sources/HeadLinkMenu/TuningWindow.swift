@@ -59,8 +59,11 @@ struct TuningView: View {
                 HStack {
                     Button("Recenter") { model.recenter() }
                     Spacer()
-                    Button("Undo Changes") { tuning = model.tuningAtOpen }
-                        .disabled(tuning == model.tuningAtOpen)
+                    Button("Undo Changes") {
+                        tuning = model.tuningAtOpen
+                        curvesLinked = tuning.yawCurve == tuning.pitchCurve
+                    }
+                    .disabled(tuning == model.tuningAtOpen)
                 }
             } footer: {
                 Text("Editing the \(model.poseSourceName) settings of the \(model.selectedProfile ?? "") profile. Changes apply right away.")

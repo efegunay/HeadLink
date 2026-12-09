@@ -138,4 +138,44 @@ final class ResponseCurveTests: XCTestCase {
         let phone = try JSONDecoder().decode(Settings.self, from: SourceProfile.effective(out, source: .iPhone))
         XCTAssertEqual(phone.yaw.curve, "scurve")
     }
+
+    func testRemovingAllCustomPointsIsSaved() throws {
+        let profile = Data(#"""
+        {"yaw": {"gain": 22, "deadzone": 0.3, "exponent": 1.3, "range": 30, "invert": false,
+                 "curve": "custom", "curvePoints": [[0.5, 0.2]]},
+         "pitch": {"gain": 30, "deadzone": 0.3, "exponent": 1.3, "range": 20, "invert": false,
+                   "curve": "custom", "curvePoints": [[0.5, 0.2]]}}
+        """#.utf8)
+        let base = try JSONDecoder().decode(Settings.self, from: profile)
+        var t = Tuning(settings: base)
+        t.yawCurve.points = []
+        t.pitchCurve = ResponseCurve(kind: .linear)
+        let s = try JSONDecoder().decode(Settings.self, from: Tuning.apply(t, to: profile, fallback: base))
+        XCTAssertEqual(s.yaw.curvePoints ?? [[9]], [])
+        XCTAssertNil(s.pitch.curvePoints)
+        XCTAssertEqual(Tuning(settings: s), t)
+    }
+
+    func testRangeOutsideSliderLimitsSurvivesOtherEdits() throws {
+        let profile = Data(#"""
+        {"yaw": {"gain": 22, "deadzone": 0.3, "exponent": 1.3, "range": 120, "invert": false},
+         "pitch": {"gain": 30, "deadzone": 0.3, "exponent": 1.3, "range": 20, "invert": false}}
+        """#.utf8)
+        let base = try JSONDecoder().decode(Settings.self, from: profile)
+        var t = Tuning(settings: base)
+        t.yawGain = 25
+        let s = try JSONDecoder().decode(Settings.self, from: Tuning.apply(t, to: profile, fallback: base))
+        XCTAssertEqual(s.yaw.range, 120)
+        XCTAssertEqual(s.yaw.gain, 25)
+    }
+
+    func testSteepCustomEndIsCappedPastTheRange() {
+        let c = ResponseCurve(kind: .custom, points: [.init(x: 0.97, y: 0)])
+        XCTAssertLessThanOrEqual(c.value(2), 1 + Spline.maxEndSlope + 1e-9)
+    }
+
+    func testProfilePointsAreLoadedSortedAndSafe() throws {
+        let a = try axis(#"{"gain": 1, "deadzone": 0, "exponent": 1, "range": 10, "invert": false, "curve": "custom", "curvePoints": [[0.7, 0.8], [0.2, 0.1]]}"#)
+        XCTAssertEqual(ResponseCurve(axis: a).points.map(\.x), [0.2, 0.7])
+    }
 }
